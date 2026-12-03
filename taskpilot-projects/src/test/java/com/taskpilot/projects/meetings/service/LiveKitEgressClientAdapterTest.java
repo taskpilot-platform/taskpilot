@@ -2,6 +2,7 @@ package com.taskpilot.projects.meetings.service;
 
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import livekit.LivekitEgress;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -75,6 +76,22 @@ class LiveKitEgressClientAdapterTest {
 
         assertThatThrownBy(() -> adapter.receiveWebhook(rawBody, "not-even-a-jwt"))
                 .isInstanceOf(SecurityException.class);
+    }
+
+    @Test
+    void encodingPreset_defaultsTo1080p30AndParsesValidOverridesSafely() {
+        assertThat(adapter.getEncodingPreset())
+                .isEqualTo(LivekitEgress.EncodingOptionsPreset.H264_1080P_30);
+        assertThat(LiveKitEgressClientAdapter.resolveEncodingPreset("h264_1080p_60"))
+                .isEqualTo(LivekitEgress.EncodingOptionsPreset.H264_1080P_60);
+        assertThat(LiveKitEgressClientAdapter.resolveEncodingPreset("H264_720P_30"))
+                .isEqualTo(LivekitEgress.EncodingOptionsPreset.H264_720P_30);
+        assertThat(LiveKitEgressClientAdapter.resolveEncodingPreset(" "))
+                .isEqualTo(LivekitEgress.EncodingOptionsPreset.H264_1080P_30);
+        assertThat(LiveKitEgressClientAdapter.resolveEncodingPreset("UNRECOGNIZED"))
+                .isEqualTo(LivekitEgress.EncodingOptionsPreset.H264_1080P_30);
+        assertThat(LiveKitEgressClientAdapter.resolveEncodingPreset("INVALID_PRESET"))
+                .isEqualTo(LivekitEgress.EncodingOptionsPreset.H264_1080P_30);
     }
 
     private static String signLiveKitWebhook(String rawBody, String key, String secret, Instant expiresAt) throws Exception {
