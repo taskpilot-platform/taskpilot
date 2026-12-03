@@ -325,6 +325,7 @@ egress:
   enabled: ${EGRESS_ENABLED:true}
   validate-on-startup: ${EGRESS_VALIDATE_ON_STARTUP:false}
   layout: ${EGRESS_LAYOUT:grid}
+  preset: ${EGRESS_PRESET:H264_1080P_30}
   s3:
     endpoint: ${EGRESS_S3_ENDPOINT:}
     region: ${EGRESS_S3_REGION:}

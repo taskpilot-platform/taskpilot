@@ -6,6 +6,7 @@ import io.livekit.server.WebhookReceiver;
 import livekit.LivekitEgress;
 import livekit.LivekitWebhook;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import retrofit2.Response;
@@ -13,6 +14,7 @@ import retrofit2.Response;
 import java.io.IOException;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 /**
@@ -25,23 +27,59 @@ public class LiveKitEgressClientAdapter {
 
     public record ParsedWebhookEvent(String eventName, String roomName, EgressSnapshot egressSnapshot) {}
 
+    public static final LivekitEgress.EncodingOptionsPreset DEFAULT_ENCODING_PRESET =
+            LivekitEgress.EncodingOptionsPreset.H264_1080P_30;
+
     private final String livekitHttpUrl;
     private final String apiKey;
     private final String apiSecret;
     private final String defaultLayout;
+    private final LivekitEgress.EncodingOptionsPreset encodingPreset;
 
     private volatile EgressServiceClient egressClient;
     private volatile WebhookReceiver webhookReceiver;
 
     public LiveKitEgressClientAdapter(
+            String livekitUrl,
+            String apiKey,
+            String apiSecret,
+            String defaultLayout) {
+        this(livekitUrl, apiKey, apiSecret, defaultLayout, DEFAULT_ENCODING_PRESET.name());
+    }
+
+    @Autowired
+    public LiveKitEgressClientAdapter(
             @Value("${livekit.url:}") String livekitUrl,
             @Value("${livekit.api-key:}") String apiKey,
             @Value("${livekit.api-secret:}") String apiSecret,
-            @Value("${egress.layout:grid}") String defaultLayout) {
+            @Value("${egress.layout:grid}") String defaultLayout,
+            @Value("${egress.preset:H264_1080P_30}") String encodingPreset) {
         this.livekitHttpUrl = normalizeHttpUrl(livekitUrl);
         this.apiKey = apiKey != null ? apiKey.trim() : "";
         this.apiSecret = apiSecret != null ? apiSecret.trim() : "";
         this.defaultLayout = (defaultLayout != null && !defaultLayout.isBlank()) ? defaultLayout.trim() : "grid";
+        this.encodingPreset = resolveEncodingPreset(encodingPreset);
+    }
+
+    LivekitEgress.EncodingOptionsPreset getEncodingPreset() {
+        return encodingPreset;
+    }
+
+    static LivekitEgress.EncodingOptionsPreset resolveEncodingPreset(String rawPreset) {
+        if (rawPreset == null || rawPreset.isBlank()) {
+            return DEFAULT_ENCODING_PRESET;
+        }
+        String normalized = rawPreset.trim().toUpperCase(Locale.ROOT);
+        if ("UNRECOGNIZED".equals(normalized)) {
+            log.warn("Unsupported egress.preset='{}'; falling back to {}", rawPreset, DEFAULT_ENCODING_PRESET);
+            return DEFAULT_ENCODING_PRESET;
+        }
+        try {
+            return LivekitEgress.EncodingOptionsPreset.valueOf(normalized);
+        } catch (IllegalArgumentException ex) {
+            log.warn("Invalid egress.preset='{}'; falling back to {}", rawPreset, DEFAULT_ENCODING_PRESET);
+            return DEFAULT_ENCODING_PRESET;
+        }
     }
 
     public boolean isConfigured() {
@@ -78,7 +116,7 @@ public class LiveKitEgressClientAdapter {
                         roomName,
                         fileOutput,
                         defaultLayout,
-                        LivekitEgress.EncodingOptionsPreset.H264_720P_30
+                        encodingPreset
                 )
                 .execute();
 
