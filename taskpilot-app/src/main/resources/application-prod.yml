@@ -34,6 +34,7 @@ application:
       blocklist:
         provider: ${JWT_BLOCKLIST_PROVIDER:redis}
     oauth2:
+      public-base-url: ${OAUTH2_PUBLIC_BASE_URL:https://taskpilot952476-taskpilot.hf.space}
       success-redirect-uri: ${OAUTH2_SUCCESS_REDIRECT_URI:https://taskpilot-platform.netlify.app/auth/callback}
       allowed-redirect-origins: ${OAUTH2_ALLOWED_REDIRECT_ORIGINS:https://taskpilot-platform.netlify.app}
       cookie-secure: ${OAUTH2_COOKIE_SECURE:true}

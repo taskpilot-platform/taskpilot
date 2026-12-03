@@ -18,6 +18,7 @@
 ## Explicit CORS, WebSocket & Redirect Origin Allowlist
 - HTTP CORS (`SecurityConfig`) and WebSocket STOMP (`WebSocketConfig`) share `CorsOriginProperties` (`app.cors.allowed-origins` / `FE_ORIGIN`), rejecting wildcards (`*` / `http://localhost:*`), empty lists, non-HTTP(S) schemes, paths, or credentials in origin entries. `allowCredentials` is `false`.
 - `OAuth2Properties` independently validates `application.security.oauth2.success-redirect-uri` against `application.security.oauth2.allowed-redirect-origins` at startup and before callback redirects.
+- `OAuth2PublicOriginFilter` rewrites scheme/host/port on `/oauth2/**` and `/login/oauth2/**` to the validated `application.security.oauth2.public-base-url` (`OAUTH2_PUBLIC_BASE_URL`, defaulting to `https://taskpilot952476-taskpilot.hf.space` in `prod`, blank in `dev`). This preserves `server.forward-headers-strategy: none` (preventing `X-Forwarded-For` IP spoofing and `X-Forwarded-Host` poisoning) while ensuring Google/GitHub receive and validate exact HTTPS `redirect_uri` values behind Hugging Face Spaces TLS termination.
 
 ## SQL Logging Redaction
 - `decorator.datasource.p6spy.enable-logging` defaults to `false` across common/dev/prod (`spy.properties` and `P6SpySqlFormatter`).

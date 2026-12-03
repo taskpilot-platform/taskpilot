@@ -98,6 +98,7 @@ application:
       max-header-length: 1024
       max-hops: 10
     oauth2:
+      public-base-url: ${OAUTH2_PUBLIC_BASE_URL:}
       success-redirect-uri: ${OAUTH2_SUCCESS_REDIRECT_URI:http://localhost:5173/auth/callback}
       allowed-redirect-origins: ${OAUTH2_ALLOWED_REDIRECT_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
       code-ttl-seconds: ${OAUTH2_CODE_TTL_SECONDS:60}

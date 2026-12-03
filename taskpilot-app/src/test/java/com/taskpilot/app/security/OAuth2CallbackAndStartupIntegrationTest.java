@@ -168,6 +168,70 @@ class OAuth2CallbackAndStartupIntegrationTest {
         }
     }
 
+    @Test
+    @Timeout(180)
+    void prodPublicBaseUrlProducesHttpsRedirectUriAndAcceptsPlainHttpProxyCallbackWhenForwardHeadersDisabled()
+            throws Exception {
+        List<String> argList = new ArrayList<>(List.of(buildIsolatedArgs()));
+        argList.removeIf(a -> a.startsWith("--application.security.oauth2.github.client-id=")
+                || a.startsWith("--application.security.oauth2.github.client-secret="));
+        argList.add("--server.forward-headers-strategy=none");
+        argList.add("--application.security.oauth2.public-base-url=https://taskpilot952476-taskpilot.hf.space");
+        argList.add("--application.security.oauth2.success-redirect-uri=https://taskpilot-platform.netlify.app/auth/callback");
+        argList.add("--application.security.oauth2.allowed-redirect-origins=https://taskpilot-platform.netlify.app");
+        argList.add("--application.security.oauth2.cookie-secure=true");
+        argList.add("--application.security.oauth2.github.client-id=dummy-github-client-id");
+        argList.add("--application.security.oauth2.github.client-secret=dummy-github-client-secret");
+
+        try (var ctx = SpringApplication.run(TaskPilotApplication.class, argList.toArray(String[]::new))) {
+            int port = ((WebServerApplicationContext) ctx).getWebServer().getPort();
+            JdbcTemplate jdbc = ctx.getBean(JdbcTemplate.class);
+            jdbc.update("DELETE FROM public.oauth2_authorization_requests");
+
+            Rfc6265CookieJar cookieJar = new Rfc6265CookieJar();
+
+            // Simulate Hugging Face Spaces TLS-terminating proxy forwarding plain HTTP to port 7860,
+            // including hostile forwarding headers that must be ignored.
+            RawHttpResponse googleInit = sendGetWithExtraHeaders(
+                    port, 7860, "/oauth2/authorization/google",
+                    cookieJar.headerForPath("/oauth2/authorization/google"),
+                    List.of("X-Forwarded-Proto: http", "X-Forwarded-Host: evil.attacker.invalid"));
+            assertThat(googleInit.statusCode()).isEqualTo(302);
+            String googleLocation = googleInit.firstHeader("Location");
+            assertThat(googleLocation).startsWith("https://accounts.google.com/");
+            assertThat(extractQueryParam(googleLocation, "redirect_uri"))
+                    .isEqualTo("https://taskpilot952476-taskpilot.hf.space/login/oauth2/code/google");
+            String googleState = extractQueryParam(googleLocation, "state");
+            cookieJar.applySetCookies(googleInit.headers("Set-Cookie"));
+
+            RawHttpResponse githubInit = sendGetWithExtraHeaders(
+                    port, 7860, "/oauth2/authorization/github",
+                    cookieJar.headerForPath("/oauth2/authorization/github"),
+                    List.of("X-Forwarded-Proto: http", "X-Forwarded-Host: evil.attacker.invalid"));
+            assertThat(githubInit.statusCode()).isEqualTo(302);
+            String githubLocation = githubInit.firstHeader("Location");
+            assertThat(githubLocation).startsWith("https://github.com/login/oauth/authorize");
+            assertThat(extractQueryParam(githubLocation, "redirect_uri"))
+                    .isEqualTo("https://taskpilot952476-taskpilot.hf.space/login/oauth2/code/github");
+
+            // Callback arrives over plain HTTP from HF proxy -> must match canonical HTTPS stored redirect_uri
+            String encodedState = URLEncoder.encode(googleState, StandardCharsets.UTF_8);
+            RawHttpResponse callback = sendGetWithExtraHeaders(
+                    port, 7860,
+                    "/login/oauth2/code/google?error=access_denied&state=" + encodedState,
+                    cookieJar.headerForPath("/login/oauth2/code/google"),
+                    List.of("X-Forwarded-Proto: http", "X-Forwarded-Host: evil.attacker.invalid"));
+            assertThat(callback.statusCode()).isEqualTo(302);
+            assertThat(callback.firstHeader("Location"))
+                    .isEqualTo("https://taskpilot-platform.netlify.app/auth/callback?error=access_denied");
+
+            Long remainingGoogle = jdbc.queryForObject(
+                    "SELECT count(*) FROM public.oauth2_authorization_requests WHERE provider = 'google' AND consumed_at IS NULL",
+                    Long.class);
+            assertThat(remainingGoogle).isZero();
+        }
+    }
+
     private static String[] buildIsolatedArgs() {
         return new String[] {
                 "--spring.profiles.active=dev",
@@ -215,11 +279,24 @@ class OAuth2CallbackAndStartupIntegrationTest {
 
     private static RawHttpResponse sendGetWithHost(int targetPort, int externalPort, String pathAndQuery, String cookieHeader)
             throws Exception {
+        return sendGetWithExtraHeaders(targetPort, externalPort, pathAndQuery, cookieHeader, List.of());
+    }
+
+    private static RawHttpResponse sendGetWithExtraHeaders(
+            int targetPort,
+            int externalPort,
+            String pathAndQuery,
+            String cookieHeader,
+            List<String> extraHeaders)
+            throws Exception {
         StringBuilder req = new StringBuilder();
         req.append("GET ").append(pathAndQuery).append(" HTTP/1.1\r\n");
         req.append("Host: 127.0.0.1:").append(externalPort).append("\r\n");
         if (cookieHeader != null && !cookieHeader.isBlank()) {
             req.append("Cookie: ").append(cookieHeader).append("\r\n");
+        }
+        for (String extra : extraHeaders) {
+            req.append(extra).append("\r\n");
         }
         req.append("Connection: close\r\n\r\n");
 
