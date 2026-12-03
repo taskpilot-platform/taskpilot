@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.taskpilot.infrastructure.config.security.oauth2.HttpCookieOAuth2AuthorizationRequestRepository;
+import com.taskpilot.infrastructure.config.security.oauth2.OAuth2Properties;
+import com.taskpilot.infrastructure.config.security.oauth2.OAuth2PublicOriginFilter;
 import com.taskpilot.infrastructure.dto.ApiResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
@@ -17,6 +19,7 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestRedirectFilter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AuthenticationFailureHandler;
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler;
@@ -37,6 +40,9 @@ public class SecurityConfig {
 
         @Autowired(required = false)
         private HttpCookieOAuth2AuthorizationRequestRepository cookieAuthorizationRequestRepository;
+
+        @Autowired(required = false)
+        private OAuth2Properties oAuth2Properties;
 
         @Autowired(required = false)
         private AuthenticationSuccessHandler oAuth2LoginSuccessHandler;
@@ -90,6 +96,11 @@ public class SecurityConfig {
                                                 .anyRequest().authenticated());
 
                 if (cookieAuthorizationRequestRepository != null && oAuth2LoginSuccessHandler != null) {
+                        if (oAuth2Properties != null) {
+                                http.addFilterBefore(
+                                                new OAuth2PublicOriginFilter(oAuth2Properties),
+                                                OAuth2AuthorizationRequestRedirectFilter.class);
+                        }
                         http.oauth2Login(oauth2 -> oauth2
                                         .authorizationEndpoint(authEndpoint -> authEndpoint
                                                         .authorizationRequestRepository(cookieAuthorizationRequestRepository))

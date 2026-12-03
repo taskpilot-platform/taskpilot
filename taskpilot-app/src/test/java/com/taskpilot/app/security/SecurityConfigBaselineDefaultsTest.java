@@ -55,4 +55,16 @@ class SecurityConfigBaselineDefaultsTest {
         String origins = String.valueOf(devConfig.getProperty("app.cors.allowed-origins"));
         assertThat(origins).doesNotContain("*");
     }
+
+    @Test
+    void prodProfileKeepsForwardHeadersDisabledAndDefinesCanonicalHttpsOAuth2PublicBaseUrl() throws Exception {
+        PropertySource<?> prodConfig = new YamlPropertySourceLoader()
+                .load("prod", new ClassPathResource("application-prod.yml"))
+                .getFirst();
+
+        assertThat(String.valueOf(prodConfig.getProperty("server.forward-headers-strategy")))
+                .isEqualTo("none");
+        assertThat(String.valueOf(prodConfig.getProperty("application.security.oauth2.public-base-url")))
+                .contains("https://taskpilot952476-taskpilot.hf.space");
+    }
 }

@@ -7,7 +7,9 @@ import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
 
+import java.net.URI;
 import java.util.List;
+import java.util.Optional;
 
 @Getter
 @Setter
@@ -20,6 +22,7 @@ public class OAuth2Properties {
     public static final int DEFAULT_MAX_PENDING_REQUESTS = 10_000;
     public static final int DEFAULT_MAX_PENDING_COOKIES_PER_BROWSER = 5;
 
+    private String publicBaseUrl = "";
     private String successRedirectUri = "http://localhost:5173/auth/callback";
     private String allowedRedirectOrigins = "http://localhost:5173,http://127.0.0.1:5173";
     private int codeTtlSeconds = 60;
@@ -42,7 +45,26 @@ public class OAuth2Properties {
         if (maxPendingCookiesPerBrowser < 1 || maxPendingCookiesPerBrowser > 20) {
             throw new IllegalStateException("OAuth2 maxPendingCookiesPerBrowser must be between 1 and 20");
         }
+        getNormalizedPublicBaseUri();
         validateRedirectUri(successRedirectUri);
+    }
+
+    /**
+     * Returns the validated canonical public backend origin (e.g. {@code https://taskpilot952476-taskpilot.hf.space})
+     * when configured, or empty when local/direct request origin should be used.
+     */
+    public Optional<URI> getNormalizedPublicBaseUri() {
+        if (publicBaseUrl == null || publicBaseUrl.isBlank()) {
+            return Optional.empty();
+        }
+        String candidate = publicBaseUrl.trim();
+        if (candidate.endsWith("/")) {
+            candidate = candidate.substring(0, candidate.length() - 1);
+        }
+        String normalized = CorsOriginProperties.normalizeExplicitOrigin(
+                candidate,
+                "application.security.oauth2.public-base-url");
+        return Optional.of(URI.create(normalized));
     }
 
     public List<String> getAllowedRedirectOriginList() {
