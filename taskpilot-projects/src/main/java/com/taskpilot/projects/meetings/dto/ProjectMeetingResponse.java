@@ -31,7 +31,8 @@ public record ProjectMeetingResponse(
         long activeParticipantsCount,
         long totalParticipantsCount,
         boolean isHost,
-        Long completedRecordingFileId
+        Long completedRecordingFileId,
+        boolean hasTranscript
 ) {
     public ProjectMeetingResponse(
             Long id,
@@ -60,6 +61,37 @@ public record ProjectMeetingResponse(
         this(id, projectId, hostId, hostName, hostAvatarUrl, title, description, roomName, status,
                 recordingEnabled, recordingFileId, egressId, recordingStatus, recordingError, backupStorageUsed,
                 scheduledStartTime, scheduledEndTime, startedAt, endedAt, durationSeconds,
-                activeParticipantsCount, totalParticipantsCount, isHost, null);
+                activeParticipantsCount, totalParticipantsCount, isHost, null, false);
+    }
+
+    public ProjectMeetingResponse(
+            Long id,
+            Long projectId,
+            Long hostId,
+            String hostName,
+            String hostAvatarUrl,
+            String title,
+            String description,
+            String roomName,
+            ProjectMeetingStatus status,
+            Boolean recordingEnabled,
+            Long recordingFileId,
+            String egressId,
+            MeetingRecordingStatus recordingStatus,
+            String recordingError,
+            Boolean backupStorageUsed,
+            Instant scheduledStartTime,
+            Instant scheduledEndTime,
+            Instant startedAt,
+            Instant endedAt,
+            Long durationSeconds,
+            long activeParticipantsCount,
+            long totalParticipantsCount,
+            boolean isHost,
+            Long completedRecordingFileId) {
+        this(id, projectId, hostId, hostName, hostAvatarUrl, title, description, roomName, status,
+                recordingEnabled, recordingFileId, egressId, recordingStatus, recordingError, backupStorageUsed,
+                scheduledStartTime, scheduledEndTime, startedAt, endedAt, durationSeconds,
+                activeParticipantsCount, totalParticipantsCount, isHost, completedRecordingFileId, false);
     }
 }

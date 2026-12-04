@@ -11,6 +11,7 @@ import com.taskpilot.infrastructure.config.security.JwtService;
 import com.taskpilot.infrastructure.config.security.TaskPilotPrincipal;
 import com.taskpilot.infrastructure.exception.BusinessException;
 import com.taskpilot.infrastructure.observability.TaskPilotMetrics;
+import com.taskpilot.projects.common.repository.TeamChatRoomMemberRepository;
 import com.taskpilot.projects.common.service.ProjectSecurityService;
 import com.taskpilot.projects.realtime.RealtimeSubscriptionRegistry;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,6 +38,7 @@ import java.util.regex.Pattern;
 public class StompAuthChannelInterceptor implements ChannelInterceptor {
 
     private static final Pattern PROJECT_CHAT_TOPIC = Pattern.compile("^/topic/projects/(\\d{1,18})/chat$");
+    private static final Pattern TEAM_CHAT_ROOM_TOPIC = Pattern.compile("^/topic/team-chat/rooms/(\\d{1,18})$");
     private static final String ACTIVE_LIFECYCLE = "ACTIVE";
 
     private final JwtService jwtService;
@@ -44,7 +46,13 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
     private final SessionAuthStatePort sessionAuthStatePort;
     private final ProjectSecurityService projectSecurityService;
     private final RealtimeSubscriptionRegistry subscriptionRegistry;
+    private TeamChatRoomMemberRepository teamChatRoomMemberRepository;
     private TaskPilotMetrics metrics = TaskPilotMetrics.noop();
+
+    @Autowired(required = false)
+    public void setTeamChatRoomMemberRepository(TeamChatRoomMemberRepository teamChatRoomMemberRepository) {
+        this.teamChatRoomMemberRepository = teamChatRoomMemberRepository;
+    }
 
     @Autowired(required = false)
     public void setMetrics(TaskPilotMetrics metrics) {
@@ -182,20 +190,33 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
     }
 
     private long authorizeSubscribe(Principal user, String destination) {
-        Matcher m = PROJECT_CHAT_TOPIC.matcher(destination == null ? "" : destination);
-        if (!m.matches()) {
-            throw new AccessDeniedException("PROJECT_ACCESS_REVOKED: Subscription not allowed");
-        }
+        String dest = destination == null ? "" : destination;
         long userId = CurrentActorResolver.extract(user)
                 .map(CurrentActor::userId)
                 .orElseThrow(() -> new AccessDeniedException("SESSION_REVOKED: Unauthenticated STOMP session"));
-        long projectId = Long.parseLong(m.group(1));
-        try {
-            projectSecurityService.validateMember(projectId, userId);
-        } catch (BusinessException ex) {
-            throw new AccessDeniedException("PROJECT_ACCESS_REVOKED: " + ex.getMessage());
+
+        Matcher projectMatcher = PROJECT_CHAT_TOPIC.matcher(dest);
+        if (projectMatcher.matches()) {
+            long projectId = Long.parseLong(projectMatcher.group(1));
+            try {
+                projectSecurityService.validateMember(projectId, userId);
+            } catch (BusinessException ex) {
+                throw new AccessDeniedException("PROJECT_ACCESS_REVOKED: " + ex.getMessage());
+            }
+            return projectId;
         }
-        return projectId;
+
+        Matcher roomMatcher = TEAM_CHAT_ROOM_TOPIC.matcher(dest);
+        if (roomMatcher.matches()) {
+            long roomId = Long.parseLong(roomMatcher.group(1));
+            if (teamChatRoomMemberRepository == null
+                    || !teamChatRoomMemberRepository.existsByRoomIdAndUserId(roomId, userId)) {
+                throw new AccessDeniedException("PROJECT_ACCESS_REVOKED: Not a member of team chat room " + roomId);
+            }
+            return -roomId;
+        }
+
+        throw new AccessDeniedException("PROJECT_ACCESS_REVOKED: Subscription not allowed");
     }
 
     private Principal requireActiveUser(StompHeaderAccessor acc) {

@@ -3,6 +3,7 @@ package com.taskpilot.projects.meetings.service;
 import com.taskpilot.contracts.user.dto.CurrentActor;
 import com.taskpilot.contracts.user.dto.UserProfileLiteDto;
 import com.taskpilot.contracts.user.port.out.UserProfilePort;
+import com.taskpilot.contracts.workspace.meeting.AudioTranscriptionPort;
 import com.taskpilot.infrastructure.exception.BusinessException;
 import com.taskpilot.projects.common.entity.ProjectMeetingEntity;
 import com.taskpilot.projects.common.entity.ProjectMeetingParticipantEntity;
@@ -11,9 +12,13 @@ import com.taskpilot.projects.common.repository.ProjectMeetingParticipantReposit
 import com.taskpilot.projects.common.repository.ProjectMeetingRepository;
 import com.taskpilot.projects.common.repository.ProjectMemberRepository;
 import com.taskpilot.projects.common.service.ProjectSecurityService;
+import com.taskpilot.projects.meetings.dto.AppendTranscriptRequest;
 import com.taskpilot.projects.meetings.dto.CreateMeetingRequest;
 import com.taskpilot.projects.meetings.dto.MeetingTokenResponse;
+import com.taskpilot.projects.meetings.dto.MeetingTranscriptResponse;
 import com.taskpilot.projects.meetings.dto.ProjectMeetingResponse;
+import com.taskpilot.projects.meetings.dto.UpdateTranscriptRequest;
+import org.springframework.mock.web.MockMultipartFile;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -166,5 +171,94 @@ class ProjectMeetingServiceTest {
         assertEquals(403, assertThrows(BusinessException.class,
                 () -> projectMeetingService.updateRecordingFile(projectId, meetingId, userId, 99L)).getStatus());
         verifyNoInteractions(meetingRepository);
+    }
+
+    @Test
+    void appendTranscript_formatsBilingualLinesAndDeduplicatesTail() {
+        Long meetingId = 6L;
+        ProjectMeetingEntity meeting = ProjectMeetingEntity.builder()
+                .id(meetingId)
+                .projectId(projectId)
+                .hostId(userId)
+                .title("Weekly Sync")
+                .roomName("room-sync")
+                .transcript("[00:12] Minh (VI): Xin chào mọi người")
+                .build();
+
+        when(meetingRepository.findByIdAndProjectId(meetingId, projectId)).thenReturn(Optional.of(meeting));
+        when(meetingRepository.save(any(ProjectMeetingEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AppendTranscriptRequest req = new AppendTranscriptRequest(
+                List.of(
+                        new AppendTranscriptRequest.TranscriptSegmentInput(12, "Minh", "vi-VN", "Xin chào mọi người"),
+                        new AppendTranscriptRequest.TranscriptSegmentInput(75, "Sarah", "en-US", "Let's review the sprint goals.")
+                ),
+                null
+        );
+
+        MeetingTranscriptResponse res = projectMeetingService.appendTranscript(projectId, meetingId, userId, req);
+
+        assertTrue(res.hasTranscript());
+        assertEquals(
+                "[00:12] Minh (VI): Xin chào mọi người\n[01:15] Sarah (EN): Let's review the sprint goals.",
+                res.transcript());
+        verify(projectSecurityService).requireActiveProject(projectId);
+        verify(projectSecurityService).validateMember(projectId, userId);
+    }
+
+    @Test
+    void updateTranscript_persistsEditedTranscriptAndNotes() {
+        Long meetingId = 7L;
+        ProjectMeetingEntity meeting = ProjectMeetingEntity.builder()
+                .id(meetingId)
+                .projectId(projectId)
+                .hostId(userId)
+                .title("Retro")
+                .roomName("room-retro")
+                .build();
+
+        when(meetingRepository.findByIdAndProjectId(meetingId, projectId)).thenReturn(Optional.of(meeting));
+        when(meetingRepository.save(any(ProjectMeetingEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        MeetingTranscriptResponse res = projectMeetingService.updateTranscript(
+                projectId,
+                meetingId,
+                userId,
+                new UpdateTranscriptRequest("[00:05] Alice (EN): Demo ready", "Action: Deploy PR"));
+
+        assertTrue(res.hasTranscript());
+        assertEquals("[00:05] Alice (EN): Demo ready", res.transcript());
+        assertEquals("Action: Deploy PR", res.notes());
+    }
+
+    @Test
+    void transcribeAudio_usesAudioTranscriptionPortForUploadedClip() {
+        Long meetingId = 8L;
+        ProjectMeetingEntity meeting = ProjectMeetingEntity.builder()
+                .id(meetingId)
+                .projectId(projectId)
+                .hostId(userId)
+                .title("Design Critique")
+                .roomName("room-design")
+                .build();
+
+        AudioTranscriptionPort transcriptionPort = mock(AudioTranscriptionPort.class);
+        projectMeetingService.setAudioTranscriptionPort(transcriptionPort);
+
+        when(meetingRepository.findByIdAndProjectId(meetingId, projectId)).thenReturn(Optional.of(meeting));
+        when(meetingRepository.save(any(ProjectMeetingEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(transcriptionPort.transcribe(any(byte[].class), eq("clip.webm"), eq("audio/webm"), eq("vi")))
+                .thenReturn(new AudioTranscriptionPort.TranscriptionResult(
+                        "Cập nhật tiến độ Sprint 5",
+                        "vi",
+                        List.of(new AudioTranscriptionPort.TranscriptionSegment(8, 12, "Cập nhật tiến độ Sprint 5"))
+                ));
+
+        MockMultipartFile clip = new MockMultipartFile("file", "clip.webm", "audio/webm", "fake-audio".getBytes());
+        MeetingTranscriptResponse res = projectMeetingService.transcribeAudio(
+                projectId, meetingId, userId, clip, null, "vi", false);
+
+        assertTrue(res.hasTranscript());
+        assertEquals("[00:08] Transcript (VI): Cập nhật tiến độ Sprint 5", res.transcript());
     }
 }

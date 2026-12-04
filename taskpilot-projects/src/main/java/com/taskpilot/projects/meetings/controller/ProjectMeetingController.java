@@ -3,15 +3,18 @@ package com.taskpilot.projects.meetings.controller;
 import com.taskpilot.infrastructure.dto.ApiResponse;
 import com.taskpilot.infrastructure.config.security.CurrentActorResolver;
 import com.taskpilot.projects.common.enums.ProjectMeetingStatus;
+import com.taskpilot.projects.meetings.dto.AppendTranscriptRequest;
 import com.taskpilot.projects.meetings.dto.CompleteRecordingUploadRequest;
 import com.taskpilot.projects.meetings.dto.CreateMeetingRequest;
 import com.taskpilot.projects.meetings.dto.MeetingParticipantResponse;
 import com.taskpilot.projects.meetings.dto.MeetingRecordingPlaybackResponse;
 import com.taskpilot.projects.meetings.dto.MeetingTokenResponse;
+import com.taskpilot.projects.meetings.dto.MeetingTranscriptResponse;
 import com.taskpilot.projects.meetings.dto.PresignRecordingUploadRequest;
 import com.taskpilot.projects.meetings.dto.PresignRecordingUploadResponse;
 import com.taskpilot.projects.meetings.dto.ProjectMeetingResponse;
 import com.taskpilot.projects.meetings.dto.UpdateMeetingRecordingRequest;
+import com.taskpilot.projects.meetings.dto.UpdateTranscriptRequest;
 import com.taskpilot.projects.meetings.service.MeetingRecordingService;
 import com.taskpilot.projects.meetings.service.ProjectMeetingService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -20,9 +23,11 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 
@@ -205,5 +210,51 @@ public class ProjectMeetingController {
             Authentication authentication) {
         return ApiResponse.ok("Participants retrieved successfully",
                 meetingService.getParticipants(projectId, meetingId, CurrentActorResolver.userId(authentication)));
+    }
+
+    @Operation(summary = "Get meeting script / transcript", description = "Retrieve timestamped transcript script and notes for a meeting")
+    @GetMapping("/{meetingId}/transcript")
+    public ApiResponse<MeetingTranscriptResponse> getTranscript(
+            @PathVariable Long projectId,
+            @PathVariable Long meetingId,
+            Authentication authentication) {
+        return ApiResponse.ok("Meeting transcript retrieved successfully",
+                meetingService.getTranscript(projectId, meetingId, CurrentActorResolver.userId(authentication)));
+    }
+
+    @Operation(summary = "Save or update meeting script / transcript", description = "Update full transcript script or notes for a meeting")
+    @PutMapping("/{meetingId}/transcript")
+    public ApiResponse<MeetingTranscriptResponse> updateTranscript(
+            @PathVariable Long projectId,
+            @PathVariable Long meetingId,
+            Authentication authentication,
+            @Valid @RequestBody UpdateTranscriptRequest request) {
+        return ApiResponse.ok("Meeting transcript updated successfully",
+                meetingService.updateTranscript(projectId, meetingId, CurrentActorResolver.userId(authentication), request));
+    }
+
+    @Operation(summary = "Append live caption segments to meeting transcript", description = "Persist finalized Live CC speech segments (Vietnamese/English) with timestamps into the meeting script")
+    @PostMapping("/{meetingId}/transcript/append")
+    public ApiResponse<MeetingTranscriptResponse> appendTranscript(
+            @PathVariable Long projectId,
+            @PathVariable Long meetingId,
+            Authentication authentication,
+            @Valid @RequestBody AppendTranscriptRequest request) {
+        return ApiResponse.ok("Meeting transcript appended successfully",
+                meetingService.appendTranscript(projectId, meetingId, CurrentActorResolver.userId(authentication), request));
+    }
+
+    @Operation(summary = "Transcribe recording or uploaded audio via AI Whisper", description = "Generate timestamped Vietnamese/English video script from an audio upload or linked recording file")
+    @PostMapping(value = "/{meetingId}/transcript/transcribe", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ApiResponse<MeetingTranscriptResponse> transcribeAudio(
+            @PathVariable Long projectId,
+            @PathVariable Long meetingId,
+            @RequestPart(value = "file", required = false) MultipartFile file,
+            @RequestParam(value = "fileId", required = false) Long fileId,
+            @RequestParam(value = "language", required = false, defaultValue = "auto") String language,
+            @RequestParam(value = "append", required = false, defaultValue = "false") boolean append,
+            Authentication authentication) {
+        return ApiResponse.ok("Meeting audio transcribed successfully",
+                meetingService.transcribeAudio(projectId, meetingId, CurrentActorResolver.userId(authentication), file, fileId, language, append));
     }
 }
