@@ -3,6 +3,7 @@ package com.taskpilot.projects.meetings.service;
 import com.taskpilot.contracts.user.dto.CurrentActor;
 import com.taskpilot.contracts.user.dto.UserProfileLiteDto;
 import com.taskpilot.contracts.user.port.out.UserProfilePort;
+import com.taskpilot.contracts.workspace.meeting.AudioTranscriptionPort;
 import com.taskpilot.infrastructure.exception.BusinessException;
 import com.taskpilot.projects.common.entity.ProjectMeetingEntity;
 import com.taskpilot.projects.common.entity.ProjectMeetingParticipantEntity;
@@ -14,10 +15,15 @@ import com.taskpilot.projects.common.repository.ProjectMeetingParticipantReposit
 import com.taskpilot.projects.common.repository.ProjectMeetingRepository;
 import com.taskpilot.projects.common.repository.ProjectMemberRepository;
 import com.taskpilot.projects.common.service.ProjectSecurityService;
+import com.taskpilot.projects.files.dto.FileDownloadResource;
+import com.taskpilot.projects.files.service.ProjectFileService;
+import com.taskpilot.projects.meetings.dto.AppendTranscriptRequest;
 import com.taskpilot.projects.meetings.dto.CreateMeetingRequest;
 import com.taskpilot.projects.meetings.dto.MeetingParticipantResponse;
 import com.taskpilot.projects.meetings.dto.MeetingTokenResponse;
+import com.taskpilot.projects.meetings.dto.MeetingTranscriptResponse;
 import com.taskpilot.projects.meetings.dto.ProjectMeetingResponse;
+import com.taskpilot.projects.meetings.dto.UpdateTranscriptRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,6 +31,11 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -47,10 +58,24 @@ public class ProjectMeetingService {
     private final ClientMeetingRecordingService recordingService;
 
     private MeetingRecordingService meetingRecordingService;
+    private AudioTranscriptionPort audioTranscriptionPort;
+    private ProjectFileService projectFileService;
+
+    private static final long MAX_TRANSCRIBE_BYTES = 25L * 1024 * 1024;
 
     @Autowired(required = false)
     public void setMeetingRecordingService(@Lazy MeetingRecordingService meetingRecordingService) {
         this.meetingRecordingService = meetingRecordingService;
+    }
+
+    @Autowired(required = false)
+    public void setAudioTranscriptionPort(AudioTranscriptionPort audioTranscriptionPort) {
+        this.audioTranscriptionPort = audioTranscriptionPort;
+    }
+
+    @Autowired(required = false)
+    public void setProjectFileService(@Lazy ProjectFileService projectFileService) {
+        this.projectFileService = projectFileService;
     }
 
     @Transactional
@@ -203,6 +228,255 @@ public class ProjectMeetingService {
     }
 
     @Transactional(readOnly = true)
+    public MeetingTranscriptResponse getTranscript(Long projectId, Long meetingId, Long userId) {
+        projectSecurityService.requireProject(projectId);
+        projectSecurityService.validateMember(projectId, userId);
+        ProjectMeetingEntity meeting = meetingRepository.findByIdAndProjectId(meetingId, projectId)
+                .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND.value(), "Meeting not found"));
+        return toTranscriptResponse(meeting);
+    }
+
+    @Transactional
+    public MeetingTranscriptResponse updateTranscript(
+            Long projectId,
+            Long meetingId,
+            Long userId,
+            UpdateTranscriptRequest request) {
+        projectSecurityService.requireActiveProject(projectId);
+        projectSecurityService.validateMember(projectId, userId);
+        ProjectMeetingEntity meeting = meetingRepository.findByIdAndProjectId(meetingId, projectId)
+                .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND.value(), "Meeting not found"));
+
+        if (request != null) {
+            if (request.transcript() != null) {
+                meeting.setTranscript(request.transcript().trim());
+            }
+            if (request.notes() != null) {
+                meeting.setNotes(request.notes().trim());
+            }
+        }
+        meeting.setUpdatedAt(Instant.now());
+        ProjectMeetingEntity saved = meetingRepository.save(meeting);
+        return toTranscriptResponse(saved);
+    }
+
+    @Transactional
+    public MeetingTranscriptResponse appendTranscript(
+            Long projectId,
+            Long meetingId,
+            Long userId,
+            AppendTranscriptRequest request) {
+        projectSecurityService.requireActiveProject(projectId);
+        projectSecurityService.validateMember(projectId, userId);
+        ProjectMeetingEntity meeting = meetingRepository.findByIdAndProjectId(meetingId, projectId)
+                .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND.value(), "Meeting not found"));
+
+        if (request == null) {
+            return toTranscriptResponse(meeting);
+        }
+
+        List<String> incomingLines = new ArrayList<>();
+        if (request.segments() != null) {
+            for (AppendTranscriptRequest.TranscriptSegmentInput seg : request.segments()) {
+                if (seg == null || seg.text() == null || seg.text().isBlank()) {
+                    continue;
+                }
+                incomingLines.add(formatTranscriptLine(
+                        seg.timestampSec(),
+                        seg.speakerName(),
+                        seg.language(),
+                        seg.text()));
+            }
+        }
+        if (request.rawText() != null && !request.rawText().isBlank()) {
+            for (String line : request.rawText().split("\\R")) {
+                if (!line.isBlank()) {
+                    incomingLines.add(line.trim());
+                }
+            }
+        }
+
+        if (incomingLines.isEmpty()) {
+            return toTranscriptResponse(meeting);
+        }
+
+        String merged = appendLinesWithTailDedup(meeting.getTranscript(), incomingLines);
+        meeting.setTranscript(merged);
+        meeting.setUpdatedAt(Instant.now());
+        ProjectMeetingEntity saved = meetingRepository.save(meeting);
+        return toTranscriptResponse(saved);
+    }
+
+    public MeetingTranscriptResponse transcribeAudio(
+            Long projectId,
+            Long meetingId,
+            Long userId,
+            MultipartFile file,
+            Long recordingFileId,
+            String language,
+            boolean append) {
+        projectSecurityService.requireActiveProject(projectId);
+        projectSecurityService.validateMember(projectId, userId);
+        ProjectMeetingEntity meeting = meetingRepository.findByIdAndProjectId(meetingId, projectId)
+                .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND.value(), "Meeting not found"));
+
+        if (audioTranscriptionPort == null) {
+            throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE.value(),
+                    "Audio transcription service is not available");
+        }
+
+        byte[] audioBytes;
+        String fileName;
+        String contentType;
+
+        if (file != null && !file.isEmpty()) {
+            if (file.getSize() > MAX_TRANSCRIBE_BYTES) {
+                throw new BusinessException(HttpStatus.BAD_REQUEST.value(),
+                        "Audio/video file exceeds 25 MB transcription limit");
+            }
+            try {
+                audioBytes = file.getBytes();
+            } catch (IOException e) {
+                throw new BusinessException(HttpStatus.BAD_REQUEST.value(), "Unable to read uploaded audio file");
+            }
+            fileName = file.getOriginalFilename();
+            contentType = file.getContentType();
+        } else {
+            Long targetFileId = recordingFileId != null ? recordingFileId : meeting.getRecordingFileId();
+            if (targetFileId == null) {
+                throw new BusinessException(HttpStatus.BAD_REQUEST.value(),
+                        "Please provide an audio/video file or ensure the meeting has a saved recording");
+            }
+            if (projectFileService == null) {
+                throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE.value(),
+                        "Project file storage service is unavailable");
+            }
+            FileDownloadResource resource = projectFileService.downloadFile(projectId, targetFileId, userId);
+            if (resource.fileSize() > MAX_TRANSCRIBE_BYTES) {
+                throw new BusinessException(HttpStatus.BAD_REQUEST.value(),
+                        "Recording exceeds 25 MB direct transcription limit; upload a compressed audio track instead");
+            }
+            audioBytes = readBoundedBytes(resource.inputStream(), MAX_TRANSCRIBE_BYTES);
+            fileName = resource.fileName();
+            contentType = resource.contentType();
+        }
+
+        AudioTranscriptionPort.TranscriptionResult result;
+        try {
+            result = audioTranscriptionPort.transcribe(audioBytes, fileName, contentType, language);
+        } catch (IllegalStateException ex) {
+            if ("GROQ_AUDIO_NOT_CONFIGURED".equals(ex.getMessage())) {
+                throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE.value(),
+                        "Whisper AI transcription requires GROQ_API_KEY configuration on backend; use Live CC in browser during meetings");
+            }
+            throw new BusinessException(HttpStatus.BAD_GATEWAY.value(),
+                    "Failed to transcribe meeting audio: " + ex.getMessage());
+        }
+
+        String langTag = normalizeTranscriptLangTag(result.language());
+        List<String> lines = new ArrayList<>();
+        if (result.segments() != null && !result.segments().isEmpty()) {
+            for (AudioTranscriptionPort.TranscriptionSegment seg : result.segments()) {
+                if (seg.text() != null && !seg.text().isBlank()) {
+                    lines.add(formatTranscriptLine(seg.startSec(), "Transcript", langTag, seg.text()));
+                }
+            }
+        } else if (result.text() != null && !result.text().isBlank()) {
+            lines.add(formatTranscriptLine(0, "Transcript", langTag, result.text()));
+        }
+
+        String nextTranscript = append
+                ? appendLinesWithTailDedup(meeting.getTranscript(), lines)
+                : String.join("\n", lines);
+        meeting.setTranscript(nextTranscript);
+        meeting.setUpdatedAt(Instant.now());
+        ProjectMeetingEntity saved = meetingRepository.save(meeting);
+        return toTranscriptResponse(saved);
+    }
+
+    private MeetingTranscriptResponse toTranscriptResponse(ProjectMeetingEntity meeting) {
+        String transcript = meeting.getTranscript();
+        return MeetingTranscriptResponse.builder()
+                .meetingId(meeting.getId())
+                .projectId(meeting.getProjectId())
+                .transcript(transcript != null ? transcript : "")
+                .notes(meeting.getNotes() != null ? meeting.getNotes() : "")
+                .hasTranscript(transcript != null && !transcript.isBlank())
+                .updatedAt(meeting.getUpdatedAt())
+                .build();
+    }
+
+    private static String formatTranscriptLine(Integer timestampSec, String speakerName, String language, String text) {
+        int sec = timestampSec != null ? Math.max(0, timestampSec) : 0;
+        int hours = sec / 3600;
+        int mins = (sec % 3600) / 60;
+        int remSecs = sec % 60;
+        String timeLabel = hours > 0
+                ? String.format("%02d:%02d:%02d", hours, mins, remSecs)
+                : String.format("%02d:%02d", mins, remSecs);
+        String speaker = (speakerName != null && !speakerName.isBlank()) ? speakerName.trim() : "Speaker";
+        String langTag = normalizeTranscriptLangTag(language);
+        String suffix = langTag != null ? " (" + langTag + ")" : "";
+        return "[" + timeLabel + "] " + speaker + suffix + ": " + text.trim();
+    }
+
+    private static String normalizeTranscriptLangTag(String language) {
+        if (language == null || language.isBlank()) {
+            return null;
+        }
+        String lower = language.trim().toLowerCase(Locale.ROOT);
+        if (lower.startsWith("vi")) {
+            return "VI";
+        }
+        if (lower.startsWith("en")) {
+            return "EN";
+        }
+        if (lower.equals("auto")) {
+            return "AUTO";
+        }
+        return language.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static String appendLinesWithTailDedup(String existing, List<String> incomingLines) {
+        List<String> lines = new ArrayList<>();
+        if (existing != null && !existing.isBlank()) {
+            for (String line : existing.split("\\R")) {
+                if (!line.isBlank()) {
+                    lines.add(line);
+                }
+            }
+        }
+        for (String line : incomingLines) {
+            if (lines.isEmpty() || !lines.get(lines.size() - 1).equals(line)) {
+                lines.add(line);
+            }
+        }
+        return String.join("\n", lines);
+    }
+
+    private static byte[] readBoundedBytes(InputStream stream, long maxBytes) {
+        if (stream == null) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST.value(), "Empty recording stream");
+        }
+        try (InputStream in = stream; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            long total = 0;
+            int read;
+            while ((read = in.read(buf)) != -1) {
+                total += read;
+                if (total > maxBytes) {
+                    throw new BusinessException(HttpStatus.BAD_REQUEST.value(),
+                            "Recording exceeds 25 MB direct transcription limit; upload a compressed audio track instead");
+                }
+                out.write(buf, 0, read);
+            }
+            return out.toByteArray();
+        } catch (IOException e) {
+            throw new BusinessException(HttpStatus.BAD_GATEWAY.value(), "Failed to read stored recording audio");
+        }
+    }
+
+    @Transactional(readOnly = true)
     public List<MeetingParticipantResponse> getParticipants(Long projectId, Long meetingId, Long userId) {
         projectSecurityService.requireProject(projectId);
         projectSecurityService.validateMember(projectId, userId);
@@ -283,6 +557,7 @@ public class ProjectMeetingService {
                 .activeParticipantsCount(activeCount)
                 .totalParticipantsCount(totalCount)
                 .isHost(isHost)
+                .hasTranscript(entity.getTranscript() != null && !entity.getTranscript().isBlank())
                 .build();
     }
 
