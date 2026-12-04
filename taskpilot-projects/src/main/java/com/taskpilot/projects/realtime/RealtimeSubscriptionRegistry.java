@@ -134,7 +134,8 @@ public class RealtimeSubscriptionRegistry {
     }
 
     public void registerSubscription(String simpSessionId, String subscriptionId, long projectId) {
-        if (simpSessionId == null || subscriptionId == null || subscriptionId.isBlank() || projectId <= 0) {
+        // Negative keys (-roomId) represent Team Chat room subscriptions; only 0 is invalid.
+        if (simpSessionId == null || subscriptionId == null || subscriptionId.isBlank() || projectId == 0) {
             return;
         }
         RegisteredStompSession session = sessionsBySimpId.get(simpSessionId);

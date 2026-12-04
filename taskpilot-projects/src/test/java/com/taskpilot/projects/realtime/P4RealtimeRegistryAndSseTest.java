@@ -204,4 +204,24 @@ class P4RealtimeRegistryAndSseTest {
         service.sweepExpired();
         assertThat(service.activeCountForUser(11L)).isZero();
     }
+
+    @Test
+    void registerSubscription_allowsNegativeTeamRoomKeysAndRejectsZero() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-11-17T00:00:00Z"));
+        StompWebSocketSessionTracker tracker = mock(StompWebSocketSessionTracker.class);
+        RealtimeAccessPort accessPort = mock(RealtimeAccessPort.class);
+
+        RealtimeSubscriptionRegistry registry = new RealtimeSubscriptionRegistry(tracker, accessPort, clock, 4, 4);
+        RealtimeAccessContext context = ctx(10L, UUID.randomUUID(), clock.instant().plusSeconds(300));
+        registry.registerSession("ws-team", context);
+
+        registry.registerSubscription("ws-team", "sub-zero", 0L);
+        assertThat(registry.lookupSubscription("ws-team", "sub-zero", 0L)).isNull();
+
+        registry.registerSubscription("ws-team", "sub-team", -16L);
+        RealtimeSubscriptionRegistry.RegisteredSubscription found =
+                registry.lookupSubscription("ws-team", "sub-team", -16L);
+        assertThat(found).isNotNull();
+        assertThat(found.projectId()).isEqualTo(-16L);
+    }
 }
