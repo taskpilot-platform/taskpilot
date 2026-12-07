@@ -9,6 +9,7 @@ import com.taskpilot.ai.entity.ChatMessageEntity;
 import com.taskpilot.ai.entity.ChatMessageEntity.SenderType;
 import com.taskpilot.ai.entity.ChatSessionEntity;
 import com.taskpilot.ai.prompt.SystemPromptBuilder;
+import com.taskpilot.ai.prompt.AiPromptConstants;
 import com.taskpilot.ai.repository.ChatMessageRepository;
 import com.taskpilot.ai.repository.ChatSessionRepository;
 import com.taskpilot.ai.routing.CopilotStreamStatusCode;
@@ -397,7 +398,7 @@ public class StreamingChatEngine {
                     You are the Assistant of the TaskPilot system. Your purpose is to answer the user's question directly and concisely in Vietnamese based on the provided tool results in the conversation history.
                     DO NOT write any thinking process or explanation inside <think> or <thought> tags. Provide your final answer in Vietnamese directly and concisely to optimize response speed.
                     DO NOT call any tools.
-                    """;
+                    """ + AiPromptConstants.PROJECT_KNOWLEDGE_ANSWER_RULES;
             }
             sanitizedHistory.set(0, SystemMessage.from(modified));
         }
@@ -631,7 +632,15 @@ public class StreamingChatEngine {
 
                     boolean explicitMissingTool = text.startsWith("MISSING_TOOL:");
                     if (explicitMissingTool && retryCount > 0) {
-                        aiMessage = AiMessage.from("Hệ thống hiện chưa có công cụ phù hợp để thực hiện thao tác này.");
+                        String explanation = "Hệ thống hiện chưa có công cụ phù hợp để thực hiện thao tác này.";
+                        aiMessage = AiMessage.from(explanation);
+                        // Finalization reads the streamed buffer, not just the replacement AiMessage.
+                        fullResponse.setLength(roundStartLength);
+                        fullResponse.append(explanation);
+                        if (!clientDisconnected.get()) {
+                            sseTransport.safeSend(emitter, "reset_stream", Map.of("reason", "missing_tool"), MediaType.APPLICATION_JSON);
+                            sseTransport.safeSend(emitter, "token", Map.of("token", explanation), MediaType.APPLICATION_JSON);
+                        }
                     } else {
                         boolean regexMissingTool = text.matches("(?is).*(không có công cụ|không tìm thấy công cụ|không thể thực hiện|không có quyền truy cập|not provided with a tool|missing tool|cannot perform|cannot access).*");
                         boolean executionExpectedButNoToolCalled = (toolRound == 0) && requiresTools && extractedRequests.isEmpty() && !text.matches("(?is).*(vui lòng|bạn có muốn|cung cấp thêm|task là gì).*");

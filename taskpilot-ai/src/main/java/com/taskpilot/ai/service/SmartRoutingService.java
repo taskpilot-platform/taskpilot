@@ -352,6 +352,7 @@ public class SmartRoutingService {
         ));
 
         boolean likelyNeedsTools = pendingActionConfirmation || directAssignmentExecution || hasExecutionVerb
+                || detectScopes(userMessage).contains(ToolScope.KNOWLEDGE)
                 || containsAny(normalized, splitKeywords(toolKeywordsRaw));
         boolean heavyContext = estimatedTokens > tokenThreshold;
 
@@ -400,7 +401,7 @@ public class SmartRoutingService {
         }
         if (containsAny(normalized, List.of("comment", "binh luan", "binh luận", "comment cua toi", "comment cua minh"))) scopes.add(ToolScope.COMMENT);
         if (containsAny(normalized, List.of("notification", "unread", "thong bao", "thông báo", "chua doc", "chưa đọc"))) scopes.add(ToolScope.NOTIFICATION);
-        if (containsAny(normalized, List.of("tai lieu", "document", "docs", "knowledge", "rag", "kien thuc", "quy dinh", "chinh sach", "huong dan", "huongdan", "quydinh", "tailieu"))) scopes.add(ToolScope.KNOWLEDGE);
+        if (containsAny(normalized, List.of("tai lieu", "document", "docs", "knowledge", "rag", "kien thuc", "quy dinh", "chinh sach", "huong dan", "huongdan", "quydinh", "tailieu", "de cuong", "outline", "proposal"))) scopes.add(ToolScope.KNOWLEDGE);
         if (containsAny(normalized, List.of("file", "tep", "tai file", "download", "link file", "dinh kem", "pdf", "docx", "xlsx", "png", "jpg", "anh", "dung luong", "kich thuoc"))) scopes.add(ToolScope.FILE);
         if (containsAny(normalized, List.of("chat", "tin nhan", "hoi thoai", "nhom chat", "channel", "kenh", "announcement"))) scopes.add(ToolScope.CHAT);
         if (containsAny(normalized, List.of("hop", "cuoc hop", "lich hop", "meeting", "meet", "hen gio", "bien ban", "action item", "tom tat hop"))) scopes.add(ToolScope.MEETING);
