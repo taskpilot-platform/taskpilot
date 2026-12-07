@@ -6,6 +6,7 @@ import com.taskpilot.ai.context.ChatHistoryCompactor;
 import com.taskpilot.ai.context.ChatMessageSanitizer;
 import com.taskpilot.ai.entity.AiChatRequestEntity.Phase;
 import com.taskpilot.ai.entity.ChatSessionEntity;
+import com.taskpilot.ai.prompt.AiPromptConstants;
 import com.taskpilot.ai.routing.CopilotStreamStatusCode;
 import com.taskpilot.ai.routing.ModelCandidate;
 import com.taskpilot.ai.routing.ModelFailureClassifier;
@@ -262,7 +263,7 @@ public class TimeoutFallbackHandler {
                 You are the Assistant of the TaskPilot system. Your purpose is to answer the user's question directly and concisely in Vietnamese based on the provided tool results in the conversation history.
                 DO NOT write any thinking process or explanation inside <think> or <thought> tags. Provide your final answer in Vietnamese directly and concisely to optimize response speed.
                 DO NOT call any tools.
-                """));
+                """ + AiPromptConstants.PROJECT_KNOWLEDGE_ANSWER_RULES));
         }
         textOnlyHistory.add(SystemMessage.from(guardrailInstruction));
         textOnlyHistory = new ArrayList<>(sanitizer.cleanAndAlternateRoles(

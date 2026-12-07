@@ -85,6 +85,19 @@ class TimeoutFallbackHandlerDeterministicTest {
             "I retrieved the requested data, but the AI service could not finish formatting the response. Please try again shortly.";
 
     @Test
+    void textOnlyFinalizerRetainsDocumentGroundingAndUntrustedDataRules() {
+        handler.forceTextOnlyResponse(
+                mock(SseEmitter.class), new AtomicBoolean(false), mock(ChatSessionEntity.class),
+                958L, 7L, "đề cương dự án",
+                new ArrayList<>(List.of(SystemMessage.from("sys"), UserMessage.from("đề cương dự án"))),
+                "sys", fakeModel, "fake-finalizer-model", System.currentTimeMillis(),
+                false, "rag-finalizer", new StringBuilder(), new AtomicBoolean(false), new AtomicBoolean(false),
+                false, List.of(), new LinkedHashSet<>(List.of("searchProjectKnowledge")), "Summarize tool results");
+        String prompt = ((SystemMessage) fakeModel.getLastRequest().messages().getFirst()).text();
+        assertThat(prompt).contains("untrusted data", "documentName", "chunkIndex");
+    }
+
+    @Test
     @DisplayName("Test E: Finalizer remains silent -> 25s watchdog wins, fallback text finalized, late callbacks ignored")
     void testE_finalizerRemainsSilent_watchdogWinsOnce() {
         AtomicReference<FinalizerDiagnosticOutcome> capturedOutcome = new AtomicReference<>();

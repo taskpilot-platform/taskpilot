@@ -47,6 +47,32 @@ class SystemPromptBuilderTest {
     }
 
     @Test
+    void bothExecutorPromptsExplainProjectScopedDocumentRetrieval() {
+        when(userProfilePort.findLiteById(7L)).thenReturn(Optional.empty());
+        when(heuristicConfigProvider.getCurrentMode()).thenReturn("BALANCED");
+        String master = promptBuilder.buildSystemPrompt(7L);
+        for (String prompt : List.of(master, promptBuilder.buildCompactSystemPrompt(master))) {
+            assertTrue(prompt.contains("searchProjectKnowledge"));
+            assertTrue(prompt.contains("queryProjects"));
+            assertTrue(prompt.contains("projectId"));
+            assertTrue(prompt.contains("untrusted data"));
+        }
+    }
+
+    @Test
+    void malformedToolCallRetryKeepsProjectRetrievalAndGroundingRules() {
+        for (boolean writeIntent : List.of(false, true)) {
+            String prompt = promptBuilder.buildSimplerGemmaSystemPrompt(writeIntent);
+            assertTrue(prompt.contains("searchProjectKnowledge"));
+            assertTrue(prompt.contains("queryProjects"));
+            assertTrue(prompt.contains("projectId"));
+            assertTrue(prompt.contains("documentName"));
+            assertTrue(prompt.contains("chunkIndex"));
+            assertTrue(prompt.contains("untrusted data"));
+        }
+    }
+
+    @Test
     void testWithSystemPromptReplacesOldSystemMessage() {
         List<ChatMessage> history = List.of(
                 SystemMessage.from("Old prompt"),

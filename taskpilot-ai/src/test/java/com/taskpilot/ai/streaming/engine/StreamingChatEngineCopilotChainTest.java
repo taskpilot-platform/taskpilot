@@ -396,6 +396,63 @@ class StreamingChatEngineCopilotChainTest {
     }
 
     @Test
+    void outlineQuestionIsKnowledgeScoped() {
+        assertThat(routingService.detectScopes(
+                "cho tôi biết đề cương chi tiết đồ án phát triển hệ thống quản lý dự án tích hợp AI agent"))
+                .contains(com.taskpilot.ai.service.ToolScope.KNOWLEDGE);
+    }
+
+    @Test
+    void knowledgeQuestionsUseToolsWithoutConfiguredToolKeywords() {
+        ReflectionTestUtils.setField(routingService, "toolKeywordsRaw", "task,project,du an");
+        for (String question : List.of(
+                "cho tôi biết đề cương chi tiết đồ án tích hợp AI agent",
+                "show the proposal", "tài liệu ghi gì")) {
+            assertThat(routingService.route(question).requiresTools()).as(question).isTrue();
+        }
+        assertThat(routingService.route("hi").requiresTools()).isFalse();
+    }
+
+    @Test
+    void missingToolAfterRetryReplacesStreamAndPersistedReply() {
+        modelFor("GROQ", "openai/gpt-oss-120b")
+                .thenText("MISSING_TOOL: no appropriate tool available for generating a project outline.")
+                .thenText("MISSING_TOOL: no appropriate tool available for generating a project outline.");
+        SmartRoutingService.RoutingDecision decision = routingService.route("đề cương dự án");
+        ChatSessionEntity session = new ChatSessionEntity();
+        session.setId(958L);
+        SseEmitter emitter = mock(SseEmitter.class);
+
+        engine.doStream(emitter, new AtomicBoolean(false), session, 958L, 7L, "đề cương dự án",
+                new ArrayList<>(List.of(SystemMessage.from("Sys"), UserMessage.from("đề cương dự án"))),
+                "Sys", decision.model(), decision.modelName(), System.currentTimeMillis(), false, "missing-tool",
+                false, true, 0);
+
+        String expected = "Hệ thống hiện chưa có công cụ phù hợp để thực hiện thao tác này.";
+        verify(sseTransport).safeSend(eq(emitter), eq("done"), eq(expected), any());
+        verify(sseTransport).safeSend(eq(emitter), eq("token"), eq(Map.of("token", expected)), any());
+        verify(postProcessor).saveSessionMessagesAndLogsAsync(
+                eq(session), eq(958L), eq(7L), anyString(), eq("Sys"), eq(expected),
+                any(), any(), any(), anyString(), anyInt(), anyLong(), eq("missing-tool"));
+    }
+
+    @Test
+    void successfulMissingToolRetryDoesNotKeepFailedAttemptText() {
+        modelFor("GROQ", "openai/gpt-oss-120b")
+                .thenText("MISSING_TOOL: missing search")
+                .thenText("Vui lòng cung cấp tên dự án chứa tài liệu.");
+        SmartRoutingService.RoutingDecision decision = routingService.route("đề cương dự án");
+        ChatSessionEntity session = new ChatSessionEntity();
+        session.setId(959L);
+        SseEmitter emitter = mock(SseEmitter.class);
+        engine.doStream(emitter, new AtomicBoolean(false), session, 959L, 7L, "đề cương dự án",
+                new ArrayList<>(List.of(SystemMessage.from("Sys"), UserMessage.from("đề cương dự án"))),
+                "Sys", decision.model(), decision.modelName(), System.currentTimeMillis(), false, "retry-ok",
+                false, true, 0);
+        verify(sseTransport).safeSend(eq(emitter), eq("done"), eq("Vui lòng cung cấp tên dự án chứa tài liệu."), any());
+    }
+
+    @Test
     @DisplayName("All Gemini fail -> OpenRouter succeeds (assert exact invoked order)")
     void allGeminiFail_openRouterSucceeds() {
         modelFor("GROQ", "openai/gpt-oss-120b").thenError(new RuntimeException("503"));
