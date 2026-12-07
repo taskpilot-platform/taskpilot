@@ -40,6 +40,8 @@ Final evidence: see `docs/development/remediation/COPILOT_RAG_MISSING_TOOL_2026-
 - [x] Update both task branches from current `origin/main` and review the preserved diff.
 - [x] Fresh independent review; reproduce and fix simplified Gemma retry losing shared RAG rules (RED → GREEN).
 - [x] Run AI reactor with Docker; isolate OneSignal configuration for all frontend tests, then verify production build and changed-file ESLint.
+- [x] Confirm a real Groq model invokes `searchProjectKnowledge` using the actual prompt/registry and synthetic retrieval adapters. Record quality limitations separately.
+- [x] Run local full reactor, diagnose concurrent compilation/startup collision, and pass the affected realtime integration suite sequentially (5/5 cases).
 - [ ] Complete full backend reactor and current-head required CI checks.
 - [ ] Create paired fix PRs, merge to `main` as explicitly requested by the user, and verify merged revisions. Do not bypass branch protections.
 
