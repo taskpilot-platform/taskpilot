@@ -60,7 +60,8 @@ public class ToolSelectionPolicy {
         boolean isKnowledgeInquiry = detectedScopes.contains(ToolScope.KNOWLEDGE)
             || (message != null && message.contains("?"))
             || KeywordMatcher.matchesAny(normalized, List.of(
-                "tai lieu", "quy dinh", "quy trinh", "dac ta", "chinh sach", "noi quy", "huong dan", "spec", "rag"
+                "tai lieu", "quy dinh", "quy trinh", "dac ta", "chinh sach", "noi quy", "huong dan", "spec", "rag",
+                "de cuong", "outline", "proposal"
             ))
             || KeywordMatcher.matchesAny(normalized, List.of("la gi", "the nao", "nhu the nao", "o dau", "sao"));
 

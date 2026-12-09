@@ -60,6 +60,15 @@ class ToolSelectionPolicyTest {
         register("recommendAssignmentCandidates", Set.of(ToolScope.ASSIGNMENT), List.of("candidate"), 40, false, true);
     }
 
+    @Test
+    void outlineTitleWithoutDocumentKeywordStillOffersKnowledgeSearch() {
+        List<String> tools = policy.selectTools(
+                "cho tôi biết đề cương chi tiết đồ án phát triển hệ thống quản lý dự án tích hợp AI agent",
+                toolRegistry, Set.of(ToolScope.PROJECT), false, false, null);
+        assertTrue(tools.contains("queryProjects"));
+        assertTrue(tools.contains("searchProjectKnowledge"));
+    }
+
     private void register(String name, Set<ToolScope> scopes, List<String> keywords, int priority, boolean essential, boolean readOnly) {
         toolRegistry.put(name, new ToolMeta(name, scopes, keywords, priority, essential, readOnly, true, false));
     }

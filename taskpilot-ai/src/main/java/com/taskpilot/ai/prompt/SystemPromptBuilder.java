@@ -119,7 +119,7 @@ public class SystemPromptBuilder {
             1. Respond in Vietnamese by default.
             2. Output ONLY the tool calls immediately in JSON function call format or fenced `taskpilot-form` block. DO NOT write any thinking process, analysis, or explanation in <think> or <thought> tags. Do not write text.
             3. Keep your internal thinking process (reasoning) extremely brief (less than 15 words). Output tool calls as fast as possible.
-            """;
+            """ + AiPromptConstants.PROJECT_KNOWLEDGE_RULES;
     }
 
     public String buildSimplerGemmaSystemPrompt(boolean isWriteIntent) {
@@ -128,13 +128,13 @@ public class SystemPromptBuilder {
                 You are a tool execution agent for TaskPilot.
                 Analyze the user request and call the appropriate write tool (e.g. createTask, createProject, etc.) to perform the action.
                 Respond ONLY by calling the tool. Do NOT write any conversation or explanation.
-                """;
+                """ + AiPromptConstants.PROJECT_KNOWLEDGE_RULES;
         } else {
             return """
                 You are a tool execution agent for TaskPilot.
                 Analyze the user request and call the appropriate read/query tool (e.g. smartQuery, getMySkills, etc.) to fetch data.
                 Respond ONLY by calling the tool. Do NOT write any conversation or explanation.
-                """;
+                """ + AiPromptConstants.PROJECT_KNOWLEDGE_RULES;
         }
     }
 

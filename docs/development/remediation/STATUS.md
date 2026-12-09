@@ -1,5 +1,11 @@
 # Trạng thái bàn giao P1–P8
 
+## Chẩn đoán Copilot RAG ngày 04/12/2026
+
+Phiên 958 không ghi nhận gọi tool dù tài liệu đề cương đã READY (31 chunks, project 405). Bản sửa được tiếp tục ngày 07/12 trên nhánh `fix/copilot-rag-missing-tool` ở cả backend/frontend, đã cập nhật từ `main` mới và bổ sung bảo toàn quy tắc RAG trong retry Gemma. Xem [bằng chứng, nguyên nhân và kiểm chứng](COPILOT_RAG_MISSING_TOOL_2026-12-04.md) để phân biệt kiểm thử local, merge và triển khai.
+
+## Mốc bàn giao P1–P8
+
 Mốc mã nguồn đã kiểm chứng là backend `ba1e8a4` và frontend `ff3b71d` trên nhánh `fix/full-remediation` của mỗi repo.
 
 | Phạm vi | Trạng thái |
