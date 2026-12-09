@@ -154,7 +154,7 @@ management:
           compression: gzip
   tracing:
     sampling:
-      probability: ${OTEL_TRACING_SAMPLING_PROBABILITY:1.0}
+      probability: ${OTEL_TRACING_SAMPLING_PROBABILITY:0.1}
   otlp:
     metrics:
       export:

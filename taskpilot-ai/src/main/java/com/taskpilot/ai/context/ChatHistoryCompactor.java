@@ -88,6 +88,10 @@ public class ChatHistoryCompactor {
         if (primarySystemPrompt != null) {
             compacted.add(primarySystemPrompt);
         }
+        if (older != null && !older.isEmpty()) {
+            // Keep a bounded continuity summary instead of silently dropping older turns.
+            compacted.add(SystemMessage.from(buildCompactSummary(older)));
+        }
         compacted.addAll(tail);
         return compacted;
     }

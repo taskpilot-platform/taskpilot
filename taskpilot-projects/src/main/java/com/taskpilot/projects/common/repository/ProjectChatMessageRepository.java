@@ -15,6 +15,9 @@ public interface ProjectChatMessageRepository extends JpaRepository<ProjectChatM
 
     List<ProjectChatMessageEntity> findTop50ByProjectIdOrderByCreatedAtDesc(Long projectId);
 
+    /** Incremental poll: only messages newer than {@code afterId}. Returns a List so no COUNT query is issued. */
+    List<ProjectChatMessageEntity> findByProjectIdAndIdGreaterThanOrderByIdAsc(Long projectId, Long afterId, Pageable pageable);
+
     Page<ProjectChatMessageEntity> findByProjectIdAndContentContainingIgnoreCaseOrderByCreatedAtDesc(Long projectId, String keyword, Pageable pageable);
 
     Page<ProjectChatMessageEntity> findByProjectIdAndIdLessThanOrderByCreatedAtDesc(Long projectId, Long beforeMessageId, Pageable pageable);

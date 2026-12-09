@@ -15,6 +15,7 @@ import com.taskpilot.projects.common.service.ProjectSecurityService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -23,12 +24,15 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.*;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class ProjectChatService {
+
+    private static final int MAX_SINCE_LIMIT = 100;
 
     private final ProjectChatMessageRepository chatMessageRepository;
     private final ProjectFileRepository projectFileRepository;
@@ -88,31 +92,54 @@ public class ProjectChatService {
 
     @Transactional(readOnly = true)
     public Page<ChatMessageResponse> getChatHistory(Long projectId, Long userId, Pageable pageable) {
-        projectSecurityService.requireProject(projectId);
+        projectSecurityService.requireProjectExists(projectId);
         projectSecurityService.validateMember(projectId, userId);
 
         Page<ProjectChatMessageEntity> page = chatMessageRepository.findByProjectIdOrderByCreatedAtDesc(projectId, pageable);
+        Function<ProjectChatMessageEntity, ChatMessageResponse> mapper = responseMapper(projectId, page.getContent());
+        return page.map(mapper::apply);
+    }
 
-        Set<Long> senderIds = page.getContent().stream()
+    /**
+     * Messages newer than {@code afterId}, oldest first. Used by clients as a cheap incremental sync:
+     * no COUNT query and usually an empty result, so it is safe to call frequently.
+     */
+    @Transactional(readOnly = true)
+    public List<ChatMessageResponse> getMessagesSince(Long projectId, Long userId, Long afterId, int limit) {
+        projectSecurityService.requireProjectExists(projectId);
+        projectSecurityService.validateMember(projectId, userId);
+
+        long safeAfterId = afterId == null ? 0L : Math.max(0L, afterId);
+        int safeLimit = Math.min(Math.max(1, limit), MAX_SINCE_LIMIT);
+        List<ProjectChatMessageEntity> entities = chatMessageRepository
+                .findByProjectIdAndIdGreaterThanOrderByIdAsc(projectId, safeAfterId, PageRequest.of(0, safeLimit));
+        if (entities.isEmpty()) {
+            return List.of();
+        }
+        Function<ProjectChatMessageEntity, ChatMessageResponse> mapper = responseMapper(projectId, entities);
+        return entities.stream().map(mapper).toList();
+    }
+
+    private Function<ProjectChatMessageEntity, ChatMessageResponse> responseMapper(
+            Long projectId, List<ProjectChatMessageEntity> entities) {
+        Set<Long> senderIds = entities.stream()
                 .map(ProjectChatMessageEntity::getSenderId)
                 .collect(Collectors.toSet());
-
         Map<Long, UserProfileLiteDto> profileMap = resolveProfiles(senderIds);
 
-        Set<Long> fileIds = page.getContent().stream()
+        Set<Long> fileIds = entities.stream()
                 .map(ProjectChatMessageEntity::getFileId)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
-
         Map<Long, String> fileNames = resolveFileNames(projectId, fileIds);
 
-        return page.map(msg -> {
+        return msg -> {
             UserProfileLiteDto profile = profileMap.get(msg.getSenderId());
             String name = profile != null ? profile.fullName() : "User #" + msg.getSenderId();
             String avatar = profile != null ? profile.avatarUrl() : null;
             String fileName = msg.getFileId() != null ? fileNames.get(msg.getFileId()) : null;
             return ChatMessageResponse.fromEntity(msg, name, null, avatar, fileName);
-        });
+        };
     }
 
     private Map<Long, UserProfileLiteDto> resolveProfiles(Set<Long> userIds) {
