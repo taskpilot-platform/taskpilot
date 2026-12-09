@@ -15,6 +15,8 @@ import org.springframework.data.web.PageableDefault;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
+
 @Tag(name = "16. Project Chat", description = "APIs for project-level real-time team chat")
 @RestController
 @RequestMapping("/api/v1/projects/{projectId}/chat")
@@ -31,6 +33,17 @@ public class ProjectChatController {
             @PageableDefault(size = 50) Pageable pageable) {
         return ApiResponse.ok("Chat messages retrieved successfully",
                 projectChatService.getChatHistory(projectId, CurrentActorResolver.userId(authentication), pageable));
+    }
+
+    @Operation(summary = "Get new chat messages", description = "Incremental sync: messages with id greater than afterId, oldest first")
+    @GetMapping("/messages/since")
+    public ApiResponse<List<ChatMessageResponse>> getMessagesSince(
+            @PathVariable Long projectId,
+            Authentication authentication,
+            @RequestParam(defaultValue = "0") Long afterId,
+            @RequestParam(defaultValue = "100") int limit) {
+        return ApiResponse.ok("New chat messages retrieved successfully",
+                projectChatService.getMessagesSince(projectId, CurrentActorResolver.userId(authentication), afterId, limit));
     }
 
     @Operation(summary = "Send chat message via REST", description = "Send a chat message to the project chat room and broadcast over WebSocket")

@@ -108,4 +108,60 @@ class ProjectChatServiceTest {
         assertEquals("First message", history.getContent().get(0).content());
         assertEquals("Alice", history.getContent().get(0).senderName());
     }
+
+    @Test
+    void getMessagesSince_returnsOnlyNewerMessagesOldestFirst() {
+        ProjectChatMessageEntity m1 = ProjectChatMessageEntity.builder()
+                .id(11L).projectId(projectId).senderId(userId).content("one").build();
+        ProjectChatMessageEntity m2 = ProjectChatMessageEntity.builder()
+                .id(12L).projectId(projectId).senderId(userId).content("two").build();
+        when(chatMessageRepository.findByProjectIdAndIdGreaterThanOrderByIdAsc(eq(projectId), eq(10L), any()))
+                .thenReturn(List.of(m1, m2));
+        when(userProfilePort.findLiteByIds(anySet()))
+                .thenReturn(List.of(new UserProfileLiteDto(userId, "Alice", "/avatar.png")));
+
+        List<ChatMessageResponse> result = projectChatService.getMessagesSince(projectId, userId, 10L, 50);
+
+        assertEquals(List.of(11L, 12L), result.stream().map(ChatMessageResponse::id).toList());
+        assertEquals("Alice", result.get(0).senderName());
+        verify(projectSecurityService).requireProjectExists(projectId);
+        verify(projectSecurityService).validateMember(projectId, userId);
+    }
+
+    @Test
+    void getMessagesSince_noNewMessages_skipsProfileAndFileLookups() {
+        when(chatMessageRepository.findByProjectIdAndIdGreaterThanOrderByIdAsc(eq(projectId), eq(99L), any()))
+                .thenReturn(List.of());
+
+        List<ChatMessageResponse> result = projectChatService.getMessagesSince(projectId, userId, 99L, 50);
+
+        assertTrue(result.isEmpty());
+        verifyNoInteractions(userProfilePort);
+        verifyNoInteractions(projectFileRepository);
+    }
+
+    @Test
+    void getMessagesSince_clampsLimitAndNegativeAfterId() {
+        when(chatMessageRepository.findByProjectIdAndIdGreaterThanOrderByIdAsc(eq(projectId), eq(0L), any()))
+                .thenReturn(List.of());
+
+        projectChatService.getMessagesSince(projectId, userId, -5L, 100_000);
+
+        org.mockito.ArgumentCaptor<org.springframework.data.domain.Pageable> captor =
+                org.mockito.ArgumentCaptor.forClass(org.springframework.data.domain.Pageable.class);
+        verify(chatMessageRepository).findByProjectIdAndIdGreaterThanOrderByIdAsc(eq(projectId), eq(0L), captor.capture());
+        assertEquals(100, captor.getValue().getPageSize());
+    }
+
+    @Test
+    void getMessagesSince_nonMember_isRejectedBeforeQuerying() {
+        doThrow(new BusinessException(403, "You are not a member of this project"))
+                .when(projectSecurityService).validateMember(projectId, userId);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> projectChatService.getMessagesSince(projectId, userId, 0L, 50));
+
+        assertEquals(403, ex.getStatus());
+        verifyNoInteractions(chatMessageRepository);
+    }
 }

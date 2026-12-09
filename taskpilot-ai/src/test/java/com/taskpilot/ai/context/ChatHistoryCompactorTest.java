@@ -61,4 +61,26 @@ class ChatHistoryCompactorTest {
         assertTrue(result.size() < messages.size());
         assertTrue(result.get(0) instanceof SystemMessage);
     }
+
+    @Test
+    void testCompactedHistoryKeepsSummaryOfOlderMessages() {
+        when(tokenEstimator.estimateTokenCountInMessages(anyList()))
+                .thenReturn(10000)
+                .thenReturn(4000);
+
+        List<ChatMessage> messages = new ArrayList<>();
+        messages.add(SystemMessage.from("System prompt"));
+        for (int i = 0; i < 15; i++) {
+            messages.add(UserMessage.from("Question number " + i));
+            messages.add(AiMessage.from("Answer number " + i));
+        }
+
+        List<ChatMessage> result = compactor.compactHistoryForRequest(messages, "test");
+
+        assertTrue(result.get(0) instanceof SystemMessage);
+        assertTrue(result.get(1) instanceof SystemMessage, "a continuity summary should follow the primary system prompt");
+        String summary = ((SystemMessage) result.get(1)).text();
+        assertTrue(summary.contains("[COMPACTED CONVERSATION CONTEXT]"));
+        assertTrue(summary.contains("Question number 0"), "oldest turns must be represented in the summary");
+    }
 }

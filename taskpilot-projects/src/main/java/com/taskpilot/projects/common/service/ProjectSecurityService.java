@@ -23,6 +23,13 @@ public class ProjectSecurityService {
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND.value(), "Project not found"));
     }
 
+    /** Cheap existence check (no entity load) for read-only hot paths such as chat polling. */
+    public void requireProjectExists(Long projectId) {
+        if (!projectRepository.existsById(projectId)) {
+            throw new BusinessException(HttpStatus.NOT_FOUND.value(), "Project not found");
+        }
+    }
+
     public ProjectEntity requireActiveProject(Long projectId) {
         ProjectEntity project = requireProject(projectId);
         validateProjectNotArchived(project);

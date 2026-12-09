@@ -45,7 +45,7 @@ Bạn có thể cấu hình theo **Cách 1 (khuyên dùng — copy nguyên từ 
 | `OTEL_EXPORTER_OTLP_HEADERS` | **Secret** | Cách 1 | Chuỗi header copy trực tiếp từ Grafana Cloud (`Authorization=Basic%20<base64>`) |
 | `OTEL_INSTANCE_ID` | Variable | Cách 2 | Stack Instance ID (dãy số ở trang OpenTelemetry) — chỉ cần nếu không đặt `OTEL_EXPORTER_OTLP_HEADERS` |
 | `OTEL_API_TOKEN` | **Secret** | Cách 2 | Access Policy Token (`glc_...`, quyền `traces:write` + `logs:write`) — `entrypoint.sh` tự tạo header Basic Auth |
-| `OTEL_TRACING_SAMPLING_PROBABILITY` | Variable | Không | Tỉ lệ lấy mẫu trace `0.0`–`1.0` (mặc định: `1.0`; nên hạ xuống `0.1`–`0.25` nếu traffic cao) |
+| `OTEL_TRACING_SAMPLING_PROBABILITY` | Variable | Không | Tỉ lệ lấy mẫu trace `0.0`–`1.0` (mặc định: `0.1`; đặt `1.0` khi cần debug chi tiết) |
 | `OTEL_LOG_LEVEL` | Variable | Không | Mức log tối thiểu đẩy sang Loki (mặc định: `INFO`; tránh đặt `DEBUG` để giữ <50 GB/tháng) |
 
 ---
