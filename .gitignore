@@ -45,3 +45,6 @@ docs/**/assets/
 # Test scripts
 scripts/ai-test-agent.js
 scripts/verify-hf-deploy.sh
+
+# Local environment variables (may contain secrets)
+/env
