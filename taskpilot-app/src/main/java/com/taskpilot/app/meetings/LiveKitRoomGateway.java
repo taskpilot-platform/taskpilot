@@ -4,7 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.taskpilot.infrastructure.exception.BusinessException;
 import com.taskpilot.projects.meetings.service.LiveKitTokenService;
+import com.taskpilot.projects.meetings.service.LiveKitTokenService.RoomServiceGrant;
 import com.taskpilot.projects.meetings.service.MeetingRoomGateway;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -17,6 +19,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+@Slf4j
 @Component
 public class LiveKitRoomGateway implements MeetingRoomGateway {
     private record Result(Outcome outcome, JsonNode body) {}
@@ -34,22 +37,22 @@ public class LiveKitRoomGateway implements MeetingRoomGateway {
 
     @Override
     public Outcome ensureRoom(String room) {
-        return call("CreateRoom", room, true, Map.of("name", room)).outcome();
+        return call("CreateRoom", room, RoomServiceGrant.ROOM_CREATE, Map.of("name", room)).outcome();
     }
 
     @Override
     public Outcome removeParticipant(String room, String identity) {
-        return call("RemoveParticipant", room, false, Map.of("room", room, "identity", identity)).outcome();
+        return call("RemoveParticipant", room, RoomServiceGrant.ROOM_ADMIN, Map.of("room", room, "identity", identity)).outcome();
     }
 
     @Override
     public Outcome terminateRoom(String room) {
-        return call("DeleteRoom", room, false, Map.of("room", room)).outcome();
+        return call("DeleteRoom", room, RoomServiceGrant.ROOM_CREATE, Map.of("room", room)).outcome();
     }
 
     @Override
     public Participants listParticipants(String room) {
-        Result result = call("ListParticipants", room, false, Map.of("room", room));
+        Result result = call("ListParticipants", room, RoomServiceGrant.ROOM_ADMIN, Map.of("room", room));
         if (result.outcome() != Outcome.SUCCESS) return new Participants(result.outcome(), List.of());
 
         JsonNode participants = result.body().path("participants");
@@ -68,9 +71,9 @@ public class LiveKitRoomGateway implements MeetingRoomGateway {
         return new Participants(Outcome.SUCCESS, List.copyOf(active));
     }
 
-    private Result call(String method, String room, boolean create, Map<String, String> payload) {
+    private Result call(String method, String room, RoomServiceGrant grant, Map<String, String> payload) {
         try {
-            String token = tokens.createRoomServiceToken(room, create);
+            String token = tokens.createRoomServiceToken(room, grant);
             URI rtcUri = URI.create(tokens.getLivekitUrl());
             String scheme = "wss".equals(rtcUri.getScheme()) ? "https" : "http";
             URI endpoint = URI.create(scheme + "://" + rtcUri.getRawAuthority() + "/twirp/livekit.RoomService/" + method);
@@ -87,23 +90,42 @@ public class LiveKitRoomGateway implements MeetingRoomGateway {
                 return body != null && body.isObject() ? new Result(Outcome.SUCCESS, body)
                         : new Result(Outcome.RETRYABLE, null);
             }
+            JsonNode error = parseJsonSafely(response.body());
+            String errorCode = error != null ? error.path("code").asText("") : "";
+            String errorMsg = error != null ? error.path("msg").asText("") : "";
             if (status == 408 || status == 425 || status == 429 || status >= 500) {
+                log.warn("LiveKit {} failed transiently for room {} (status={}, code={})",
+                        method, room, status, errorCode.isBlank() ? "none" : errorCode);
                 return new Result(Outcome.RETRYABLE, null);
             }
-            if (status == 404) {
-                JsonNode error = mapper.readTree(response.body());
-                if (error != null && "not_found".equals(error.path("code").asText())) {
-                    return new Result(Outcome.NOT_FOUND, null);
-                }
+            if (status == 404 && "not_found".equals(errorCode)) {
+                return new Result(Outcome.NOT_FOUND, null);
             }
+            log.warn("LiveKit {} failed permanently for room {} (status={}, code={}, msg={})",
+                    method, room, status, errorCode.isBlank() ? "none" : errorCode,
+                    errorMsg.isBlank() ? "none" : errorMsg);
             return new Result(Outcome.PERMANENT, null);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+            log.warn("LiveKit {} interrupted for room {}", method, room);
             return new Result(Outcome.RETRYABLE, null);
         } catch (IOException ex) {
+            log.warn("LiveKit {} I/O failure for room {}: {}", method, room, ex.getMessage());
             return new Result(Outcome.RETRYABLE, null);
         } catch (BusinessException | IllegalArgumentException ex) {
+            log.warn("LiveKit {} rejected locally for room {}: {}", method, room, ex.getMessage());
             return new Result(Outcome.PERMANENT, null);
+        }
+    }
+
+    private JsonNode parseJsonSafely(String rawBody) {
+        if (rawBody == null || rawBody.isBlank()) {
+            return null;
+        }
+        try {
+            return mapper.readTree(rawBody);
+        } catch (IOException ex) {
+            return null;
         }
     }
 }

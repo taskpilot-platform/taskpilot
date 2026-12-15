@@ -110,4 +110,33 @@ class LiveKitTokenServiceTest {
         assertFalse(liveKitTokenService.verifiesWebhook(signed, "different body".getBytes(StandardCharsets.UTF_8)));
         assertFalse(liveKitTokenService.verifiesWebhook(null, body));
     }
+
+    @Test
+    void createRoomServiceToken_roomCreateGrantIncludesRoomCreatePermission() {
+        String jwt = liveKitTokenService.createRoomServiceToken("tp-proj-1-m-115", LiveKitTokenService.RoomServiceGrant.ROOM_CREATE);
+
+        SecretKey key = Keys.hmacShaKeyFor(apiSecret.getBytes(StandardCharsets.UTF_8));
+        Claims claims = Jwts.parser().verifyWith(key).build().parseSignedClaims(jwt).getPayload();
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> video = (Map<String, Object>) claims.get("video");
+        assertNotNull(video);
+        assertEquals(true, video.get("roomCreate"));
+        assertNull(video.get("roomAdmin"));
+    }
+
+    @Test
+    void createRoomServiceToken_roomAdminGrantScopesToRoom() {
+        String jwt = liveKitTokenService.createRoomServiceToken("tp-proj-1-m-115", LiveKitTokenService.RoomServiceGrant.ROOM_ADMIN);
+
+        SecretKey key = Keys.hmacShaKeyFor(apiSecret.getBytes(StandardCharsets.UTF_8));
+        Claims claims = Jwts.parser().verifyWith(key).build().parseSignedClaims(jwt).getPayload();
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> video = (Map<String, Object>) claims.get("video");
+        assertNotNull(video);
+        assertEquals(true, video.get("roomAdmin"));
+        assertEquals("tp-proj-1-m-115", video.get("room"));
+        assertNull(video.get("roomCreate"));
+    }
 }
