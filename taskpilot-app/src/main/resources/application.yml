@@ -195,6 +195,7 @@ ai:
 
   adaptive:
     telemetry-enabled: ${AI_ADAPTIVE_TELEMETRY_ENABLED:true}
+    learning-enabled: ${AI_ADAPTIVE_LEARNING_ENABLED:false}
     minimum-samples: ${AI_ADAPTIVE_MINIMUM_SAMPLES:20}
 
   groq:
