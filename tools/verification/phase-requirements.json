@@ -1447,7 +1447,8 @@
           "duplicateTaskAcrossPartitionsAndMissingSelectedOrEmptyPoolAreExcluded",
           "twentyTrainWithFewerThanFiveValidationReturnsWaitingValidationAndCanGenerateProposal",
           "truncatedDatasetOverFiveHundredOutcomesStopsExplicitly",
-          "nonPilotModeStopsAsUnsupportedMode"
+          "nonPilotModeStopsAsUnsupportedMode",
+          "holdoutSampleSetDigestIsIndependentOfEvaluationTimestampsAndSampleOrdering"
         ],
         "com.taskpilot.ai.adaptive.AdaptiveGridSearchTest": [
           "evaluatesTwentyOneAlphaPointsPlusOffGridBaselineDedupAndKeepsPerformanceFixed",
@@ -1476,7 +1477,9 @@
         ],
         "com.taskpilot.app.ai.P9AdaptiveLifecyclePostgresIntegrationTest": [
           "defaultFeatureFlagIsOffEnforcesAuthErrorsAndPreservesGlobalHandlers",
-          "fullLifecycleIdempotencyStaleVersionsNoImprovementConcurrentActivationAndRollback"
+          "fullLifecycleIdempotencyStaleVersionsNoImprovementConcurrentActivationAndRollback",
+          "invalidationDuringEvaluateApproveActivateAndRollbackNeverSelfLocksAndCommits409",
+          "holdoutReuseDetectedAcrossDifferentEvaluationTimestampsAndCutoffs"
         ],
         "com.taskpilot.app.ai.P9AdaptiveRecommendationPostgresIntegrationTest": [
           "activeScopeChangesRankingOnRestAndAiToolWhileIsolatingOtherScopesAndRestoringOnRollback",

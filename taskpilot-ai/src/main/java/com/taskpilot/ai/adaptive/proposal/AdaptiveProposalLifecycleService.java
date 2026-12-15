@@ -25,6 +25,7 @@ import com.taskpilot.ai.adaptive.training.AdaptiveEvaluationService.EvaluationRe
 import com.taskpilot.ai.adaptive.training.AdaptiveEvaluationService.FrozenProposalSpec;
 import com.taskpilot.ai.adaptive.training.AdaptiveTrainingDataset;
 import com.taskpilot.ai.adaptive.training.AdaptiveTrainingDatasetBuilder;
+import com.taskpilot.ai.adaptive.training.AdaptiveTrainingDatasetBuilder.HoldoutSampleIdentity;
 import com.taskpilot.ai.adaptive.training.AdaptiveTrainingSample;
 import com.taskpilot.ai.heuristic.BaselineHeuristicSnapshot;
 import com.taskpilot.ai.heuristic.BaselineHeuristicSnapshotReader;
@@ -33,7 +34,8 @@ import com.taskpilot.ai.heuristic.HeuristicWeights;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -46,6 +48,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -65,6 +68,7 @@ public class AdaptiveProposalLifecycleService {
     private final AdaptiveAuthorityAndEvidenceVerifier authorityVerifier;
     private final AdaptiveProposalInvalidationReconciler invalidationReconciler;
     private final AdaptiveProposalService proposalService;
+    private final TransactionTemplate transactionTemplate;
     private final Clock clock;
 
     @Autowired
@@ -79,6 +83,7 @@ public class AdaptiveProposalLifecycleService {
             AdaptiveAuthorityAndEvidenceVerifier authorityVerifier,
             AdaptiveProposalInvalidationReconciler invalidationReconciler,
             AdaptiveProposalService proposalService,
+            PlatformTransactionManager transactionManager,
             Optional<Clock> clock) {
         this.scopeRepository = scopeRepository;
         this.proposalRepository = proposalRepository;
@@ -90,11 +95,16 @@ public class AdaptiveProposalLifecycleService {
         this.authorityVerifier = authorityVerifier;
         this.invalidationReconciler = invalidationReconciler;
         this.proposalService = proposalService;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.clock = clock != null ? clock.orElse(Clock.systemUTC()) : Clock.systemUTC();
     }
 
-    @Transactional
     public ProposalDetailDto evaluateProposal(long actorUserId, String proposalId, EvaluateProposalRequest request) {
+        return executeWithPostTxInvalidation(() -> transactionTemplate.execute(
+                status -> evaluateProposalInTx(actorUserId, proposalId, request)));
+    }
+
+    private ProposalDetailDto evaluateProposalInTx(long actorUserId, String proposalId, EvaluateProposalRequest request) {
         requireLearningEnabled();
         if (request == null || request.evaluationAsOf() == null || request.expectedVersion() == null
                 || request.idempotencyKey() == null || request.idempotencyKey().isBlank()) {
@@ -215,8 +225,13 @@ public class AdaptiveProposalLifecycleService {
         String valManifestSha = AdaptiveTrainingDatasetBuilder.computePartitionDigest(
                 adaptiveScope, currentBaseline.baselineFingerprint(), proposal.getCutoffAt(),
                 evalAsOfUtc, "VALIDATION", validationCandidates);
-        boolean holdoutReused = proposalRepository.existsByScopeIdAndValidationManifestSha256AndProposalIdNot(
-                scope.getScopeId(), valManifestSha, proposal.getProposalId());
+        // Timestamp-independent holdout sample-set identity detects reuse even when cutoffAt/evaluationAsOf differ!
+        String holdoutSampleSetSha = AdaptiveTrainingDatasetBuilder.computeHoldoutSampleSetDigestFromSamples(
+                validationCandidates);
+        boolean holdoutReused = hasReusedHoldoutSampleSetInScope(
+                scope.getScopeId(), proposal.getProposalId(), holdoutSampleSetSha)
+                || proposalRepository.existsByScopeIdAndValidationManifestSha256AndProposalIdNot(
+                        scope.getScopeId(), valManifestSha, proposal.getProposalId());
 
         List<AdaptiveBatchProposalSampleEntity> frozenValEntities = AdaptiveProposalService.toSampleEntities(
                 proposal.getProposalId(), "VALIDATION", validationCandidates, valManifestSha, now);
@@ -246,14 +261,19 @@ public class AdaptiveProposalLifecycleService {
                 trimmedKey, payloadSha,
                 Map.of("validationSampleCount", validationCandidates.size(),
                         "validationManifestSha256", valManifestSha,
+                        "holdoutSampleSetSha256", holdoutSampleSetSha,
                         "holdoutReused", holdoutReused,
                         "outcome", nextStatus.name()));
 
         return proposalService.toDetailDto(proposal, scope);
     }
 
-    @Transactional
     public ProposalDetailDto approveProposal(long actorUserId, String proposalId, ApproveProposalRequest request) {
+        return executeWithPostTxInvalidation(() -> transactionTemplate.execute(
+                status -> approveProposalInTx(actorUserId, proposalId, request)));
+    }
+
+    private ProposalDetailDto approveProposalInTx(long actorUserId, String proposalId, ApproveProposalRequest request) {
         requireLearningEnabled();
         if (request == null || request.expectedVersion() == null
                 || request.idempotencyKey() == null || request.idempotencyKey().isBlank()
@@ -308,8 +328,12 @@ public class AdaptiveProposalLifecycleService {
         return proposalService.toDetailDto(proposal, scope);
     }
 
-    @Transactional
     public ProposalDetailDto activateProposal(long actorUserId, String proposalId, ActivateProposalRequest request) {
+        return executeWithPostTxInvalidation(() -> transactionTemplate.execute(
+                status -> activateProposalInTx(actorUserId, proposalId, request)));
+    }
+
+    private ProposalDetailDto activateProposalInTx(long actorUserId, String proposalId, ActivateProposalRequest request) {
         requireLearningEnabled();
         if (request == null || request.expectedVersion() == null || request.expectedScopeRevision() == null
                 || request.idempotencyKey() == null || request.idempotencyKey().isBlank()) {
@@ -388,8 +412,12 @@ public class AdaptiveProposalLifecycleService {
         return proposalService.toDetailDto(proposal, scope);
     }
 
-    @Transactional
     public RollbackScopeResponse rollbackScope(long actorUserId, RollbackScopeRequest request) {
+        return executeWithPostTxInvalidation(() -> transactionTemplate.execute(
+                status -> rollbackScopeInTx(actorUserId, request)));
+    }
+
+    private RollbackScopeResponse rollbackScopeInTx(long actorUserId, RollbackScopeRequest request) {
         requireLearningEnabled();
         if (request == null || request.projectId() == null || request.managerId() == null
                 || request.expectedScopeRevision() == null
@@ -509,9 +537,10 @@ public class AdaptiveProposalLifecycleService {
         BaselineHeuristicSnapshot currentBaseline = baselineSnapshotReader.read(scope.getHeuristicMode());
         ProposalValidityResult validity = authorityVerifier.checkProposalValidity(target, currentBaseline);
         if (!validity.valid()) {
-            invalidationReconciler.invalidateProposalIfNeeded(target.getProposalId(), validity.reason(), actorUserId);
-            throw new AdaptiveApiException(
-                    HttpStatus.CONFLICT.value(),
+            throw new PendingProposalInvalidationException(
+                    target.getProposalId(),
+                    validity.reason(),
+                    actorUserId,
                     "INVALID_ROLLBACK_TARGET",
                     "Rollback target proposal is no longer valid: " + validity.reason(),
                     Map.of("reason", validity.reason()));
@@ -570,21 +599,89 @@ public class AdaptiveProposalLifecycleService {
                         "Adaptive proposal not found: " + proposalId));
     }
 
+    private <T> T executeWithPostTxInvalidation(Supplier<T> txAction) {
+        try {
+            return txAction.get();
+        } catch (PendingProposalInvalidationException pending) {
+            // Outer transaction has rolled back and released all proposal/scope row locks.
+            // Reconcile invalidation now in a clean REQUIRES_NEW transaction without self-blocking.
+            invalidationReconciler.invalidateProposalIfNeeded(
+                    pending.proposalId, pending.invalidationReason, pending.actorUserId);
+            throw new AdaptiveApiException(
+                    HttpStatus.CONFLICT.value(),
+                    pending.errorCode,
+                    pending.message,
+                    pending.params);
+        }
+    }
+
+    private boolean hasReusedHoldoutSampleSetInScope(
+            String scopeId, String proposalId, String currentHoldoutSampleSetSha) {
+        List<AdaptiveBatchProposalSampleEntity> otherSamples = sampleRepository
+                .findOtherScopeValidationSamples(scopeId, proposalId);
+        if (otherSamples.isEmpty()) {
+            return false;
+        }
+        Map<String, List<HoldoutSampleIdentity>> byProposal = new LinkedHashMap<>();
+        for (AdaptiveBatchProposalSampleEntity sample : otherSamples) {
+            byProposal.computeIfAbsent(sample.getProposalId(), ignored -> new ArrayList<>())
+                    .add(new HoldoutSampleIdentity(
+                            sample.getDecisionId(),
+                            sample.getSnapshotId(),
+                            sample.getTaskId(),
+                            sample.getEvaluationId(),
+                            sample.getEvaluationVersion()));
+        }
+        for (List<HoldoutSampleIdentity> identities : byProposal.values()) {
+            String priorDigest = AdaptiveTrainingDatasetBuilder.computeHoldoutSampleSetDigest(identities);
+            if (Objects.equals(priorDigest, currentHoldoutSampleSetSha)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private BaselineHeuristicSnapshot verifyScopeAndProposalValidOrInvalidate(
             AdaptiveBatchProposalEntity proposal, long actorUserId) {
         proposalService.requireManagerEligible(proposal.getProjectId(), proposal.getManagerId());
         BaselineHeuristicSnapshot currentBaseline = baselineSnapshotReader.read(proposal.getHeuristicMode());
         ProposalValidityResult validity = authorityVerifier.checkProposalValidity(proposal, currentBaseline);
         if (!validity.valid()) {
-            invalidationReconciler.invalidateProposalIfNeeded(proposal.getProposalId(), validity.reason(), actorUserId);
             String errorCode = mapEvidenceErrorCode(validity.failure());
-            throw new AdaptiveApiException(
-                    HttpStatus.CONFLICT.value(),
+            throw new PendingProposalInvalidationException(
+                    proposal.getProposalId(),
+                    validity.reason(),
+                    actorUserId,
                     errorCode,
                     "Proposal is no longer valid and has been invalidated: " + validity.reason(),
                     Map.of("proposalId", proposal.getProposalId(), "reason", validity.reason()));
         }
         return currentBaseline;
+    }
+
+    private static final class PendingProposalInvalidationException extends RuntimeException {
+        final String proposalId;
+        final String invalidationReason;
+        final Long actorUserId;
+        final String errorCode;
+        final String message;
+        final Map<String, Object> params;
+
+        PendingProposalInvalidationException(
+                String proposalId,
+                String invalidationReason,
+                Long actorUserId,
+                String errorCode,
+                String message,
+                Map<String, Object> params) {
+            super(message);
+            this.proposalId = proposalId;
+            this.invalidationReason = invalidationReason;
+            this.actorUserId = actorUserId;
+            this.errorCode = errorCode;
+            this.message = message;
+            this.params = params;
+        }
     }
 
     private static String mapEvidenceErrorCode(EvidenceFailure failure) {

@@ -306,6 +306,19 @@ class AdaptiveTrainingDatasetBuilderTest {
         assertThat(ds.trainSamples()).isEmpty();
     }
 
+    @Test
+    void holdoutSampleSetDigestIsIndependentOfEvaluationTimestampsAndSampleOrdering() {
+        var id1 = new AdaptiveTrainingDatasetBuilder.HoldoutSampleIdentity("dec-21", "snap-21", 21L, 21L, 1);
+        var id2 = new AdaptiveTrainingDatasetBuilder.HoldoutSampleIdentity("dec-22", "snap-22", 22L, 22L, 1);
+        var id3 = new AdaptiveTrainingDatasetBuilder.HoldoutSampleIdentity("dec-23", "snap-23", 23L, 23L, 1);
+
+        String digestOrdered = AdaptiveTrainingDatasetBuilder.computeHoldoutSampleSetDigest(List.of(id1, id2));
+        String digestReversed = AdaptiveTrainingDatasetBuilder.computeHoldoutSampleSetDigest(List.of(id2, id1));
+        String digestDifferent = AdaptiveTrainingDatasetBuilder.computeHoldoutSampleSetDigest(List.of(id1, id3));
+
+        assertThat(digestOrdered).hasSize(64).isEqualTo(digestReversed).isNotEqualTo(digestDifferent);
+    }
+
     private void addFixture(
             List<AdaptiveReviewedOutcomeEntity> outcomes,
             List<RecommendationDecisionEventEntity> decisions,

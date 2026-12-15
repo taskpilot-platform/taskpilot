@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.taskpilot.ai.adaptive.persistence.AdaptiveBatchAuditEventRepository;
 import com.taskpilot.ai.adaptive.persistence.AdaptiveBatchAuditEventType;
+import com.taskpilot.ai.adaptive.persistence.AdaptiveBatchProposalRepository;
+import com.taskpilot.ai.adaptive.persistence.AdaptiveBatchProposalStatus;
 import com.taskpilot.ai.adaptive.proposal.AdaptiveProposalService;
 import com.taskpilot.ai.dto.MetricDataStatus;
 import com.taskpilot.ai.dto.RecommendationDecisionSource;
@@ -113,6 +115,7 @@ class P9AdaptiveLifecyclePostgresIntegrationTest {
     private static AdaptiveProposalService proposalService;
     private static BaselineHeuristicSnapshotReader baselineReader;
     private static AdaptiveBatchAuditEventRepository auditRepo;
+    private static AdaptiveBatchProposalRepository proposalRepo;
     private static RecommendationSnapshotRepository snapshotRepo;
     private static RecommendationDecisionEventRepository decisionRepo;
     private static AdaptiveReviewedOutcomeRepository outcomeRepo;
@@ -139,6 +142,7 @@ class P9AdaptiveLifecyclePostgresIntegrationTest {
         proposalService = context.getBean(AdaptiveProposalService.class);
         baselineReader = context.getBean(BaselineHeuristicSnapshotReader.class);
         auditRepo = context.getBean(AdaptiveBatchAuditEventRepository.class);
+        proposalRepo = context.getBean(AdaptiveBatchProposalRepository.class);
         snapshotRepo = context.getBean(RecommendationSnapshotRepository.class);
         decisionRepo = context.getBean(RecommendationDecisionEventRepository.class);
         outcomeRepo = context.getBean(AdaptiveReviewedOutcomeRepository.class);
@@ -489,6 +493,193 @@ class P9AdaptiveLifecyclePostgresIntegrationTest {
         }
     }
 
+    @Test
+    void invalidationDuringEvaluateApproveActivateAndRollbackNeverSelfLocksAndCommits409() throws Exception {
+        UserFixture admin = createUser(UserRole.ADMIN);
+        UserFixture pm = createUser(UserRole.USER);
+        UserFixture candHighFit = createUser(UserRole.USER);
+        UserFixture candLowLoad = createUser(UserRole.USER);
+        long projectId = createProjectWithManager(pm.id());
+
+        String originalWeightsJson = jdbc.queryForObject(
+                "SELECT value_json::text FROM system_settings WHERE key_name = 'heuristic.weights'", String.class);
+        String driftedWeightsJson = """
+                {"URGENT":{"w_fit":0.47,"w_load":0.06,"w_perf":0.47},"BALANCED":{"w_fit":0.35,"w_load":0.45,"w_perf":0.20},"TRAINING":{"w_fit":0.19,"w_load":0.73,"w_perf":0.08}}
+                """.trim();
+
+        BaselineHeuristicSnapshot baseline = baselineReader.read("BALANCED");
+        seedReviewedSamples(projectId, pm.id(), candHighFit.id(), candLowLoad.id(), baseline, 20, 5, true, true);
+
+        proposalService.setLearningEnabled(true);
+        try {
+            // 1. Evaluate after baseline drift -> must NOT self-deadlock on REQUIRES_NEW; returns 409 BASELINE_DRIFT & commits INVALIDATED
+            HttpResponse<String> genEval = send("POST", "/api/v1/admin/ai/adaptive/proposals",
+                    Map.of("projectId", projectId, "managerId", pm.id(), "mode", "BALANCED",
+                            "cutoffAt", CUTOFF.toString(), "idempotencyKey", "selflock-gen-eval"),
+                    admin.jwt());
+            assertThat(genEval.statusCode()).as(genEval.body()).isEqualTo(200);
+            JsonNode pEval = MAPPER.readTree(genEval.body()).path("data");
+            String pEvalId = pEval.path("proposalId").asText();
+
+            jdbc.update("UPDATE system_settings SET value_json = CAST(? AS jsonb) WHERE key_name = 'heuristic.weights'", driftedWeightsJson);
+            HttpResponse<String> evalDrift = send("POST", "/api/v1/admin/ai/adaptive/proposals/" + pEvalId + "/evaluate",
+                    Map.of("evaluationAsOf", EVAL_AS_OF.toString(), "expectedVersion", pEval.path("version").asLong(),
+                            "idempotencyKey", "selflock-eval-drift"),
+                    admin.jwt());
+            assertThat(evalDrift.statusCode()).as(evalDrift.body()).isEqualTo(409);
+            assertThat(MAPPER.readTree(evalDrift.body()).path("data").path("errorCode").asText()).isEqualTo("BASELINE_DRIFT");
+            assertThat(proposalRepo.findById(pEvalId).orElseThrow().getStatus()).isEqualTo(AdaptiveBatchProposalStatus.INVALIDATED);
+            assertThat(auditRepo.existsByProposalIdAndEventType(pEvalId, AdaptiveBatchAuditEventType.INVALIDATE)).isTrue();
+
+            // Restore original baseline for approve / activate / rollback tests
+            jdbc.update("UPDATE system_settings SET value_json = CAST(? AS jsonb) WHERE key_name = 'heuristic.weights'", originalWeightsJson);
+
+            // 2. Approve after baseline drift -> returns 409 BASELINE_DRIFT immediately & commits INVALIDATED
+            HttpResponse<String> genApp = send("POST", "/api/v1/admin/ai/adaptive/proposals",
+                    Map.of("projectId", projectId, "managerId", pm.id(), "mode", "BALANCED",
+                            "cutoffAt", CUTOFF.toString(), "idempotencyKey", "selflock-gen-app"),
+                    admin.jwt());
+            assertThat(genApp.statusCode()).isEqualTo(200);
+            JsonNode pAppGen = MAPPER.readTree(genApp.body()).path("data");
+            String pAppId = pAppGen.path("proposalId").asText();
+            HttpResponse<String> evalApp = send("POST", "/api/v1/admin/ai/adaptive/proposals/" + pAppId + "/evaluate",
+                    Map.of("evaluationAsOf", EVAL_AS_OF.toString(), "expectedVersion", pAppGen.path("version").asLong(),
+                            "idempotencyKey", "selflock-eval-app"),
+                    admin.jwt());
+            assertThat(evalApp.statusCode()).isEqualTo(200);
+            JsonNode pAppEval = MAPPER.readTree(evalApp.body()).path("data");
+
+            jdbc.update("UPDATE system_settings SET value_json = CAST(? AS jsonb) WHERE key_name = 'heuristic.weights'", driftedWeightsJson);
+            HttpResponse<String> appDrift = send("POST", "/api/v1/admin/ai/adaptive/proposals/" + pAppId + "/approve",
+                    Map.of("expectedVersion", pAppEval.path("version").asLong(),
+                            "idempotencyKey", "selflock-app-drift", "reason", "Should invalidate cleanly"),
+                    admin.jwt());
+            assertThat(appDrift.statusCode()).as(appDrift.body()).isEqualTo(409);
+            assertThat(MAPPER.readTree(appDrift.body()).path("data").path("errorCode").asText()).isEqualTo("BASELINE_DRIFT");
+            assertThat(proposalRepo.findById(pAppId).orElseThrow().getStatus()).isEqualTo(AdaptiveBatchProposalStatus.INVALIDATED);
+
+            // Restore original baseline
+            jdbc.update("UPDATE system_settings SET value_json = CAST(? AS jsonb) WHERE key_name = 'heuristic.weights'", originalWeightsJson);
+
+            // 3. Activate after baseline drift (holds BOTH scope + proposal FOR UPDATE!) -> returns 409 BASELINE_DRIFT & commits INVALIDATED
+            HttpResponse<String> genAct = send("POST", "/api/v1/admin/ai/adaptive/proposals",
+                    Map.of("projectId", projectId, "managerId", pm.id(), "mode", "BALANCED",
+                            "cutoffAt", CUTOFF.toString(), "idempotencyKey", "selflock-gen-act"),
+                    admin.jwt());
+            JsonNode pActGen = MAPPER.readTree(genAct.body()).path("data");
+            String pActId = pActGen.path("proposalId").asText();
+            JsonNode pActEval = MAPPER.readTree(send("POST", "/api/v1/admin/ai/adaptive/proposals/" + pActId + "/evaluate",
+                    Map.of("evaluationAsOf", EVAL_AS_OF.toString(), "expectedVersion", pActGen.path("version").asLong(),
+                            "idempotencyKey", "selflock-eval-act"),
+                    admin.jwt()).body()).path("data");
+            JsonNode pActApp = MAPPER.readTree(send("POST", "/api/v1/admin/ai/adaptive/proposals/" + pActId + "/approve",
+                    Map.of("expectedVersion", pActEval.path("version").asLong(),
+                            "idempotencyKey", "selflock-app-act", "reason", "Approved before drift"),
+                    admin.jwt()).body()).path("data");
+
+            jdbc.update("UPDATE system_settings SET value_json = CAST(? AS jsonb) WHERE key_name = 'heuristic.weights'", driftedWeightsJson);
+            HttpResponse<String> actDrift = send("POST", "/api/v1/admin/ai/adaptive/proposals/" + pActId + "/activate",
+                    Map.of("expectedVersion", pActApp.path("version").asLong(),
+                            "expectedScopeRevision", pActApp.path("scopeRevision").asLong(),
+                            "idempotencyKey", "selflock-act-drift"),
+                    admin.jwt());
+            assertThat(actDrift.statusCode()).as(actDrift.body()).isEqualTo(409);
+            assertThat(MAPPER.readTree(actDrift.body()).path("data").path("errorCode").asText()).isEqualTo("BASELINE_DRIFT");
+            assertThat(proposalRepo.findById(pActId).orElseThrow().getStatus()).isEqualTo(AdaptiveBatchProposalStatus.INVALIDATED);
+
+            // Restore original baseline
+            jdbc.update("UPDATE system_settings SET value_json = CAST(? AS jsonb) WHERE key_name = 'heuristic.weights'", originalWeightsJson);
+
+            // 4. Rollback to a previously activated proposal after baseline drift -> returns 409 INVALID_ROLLBACK_TARGET & commits target INVALIDATED
+            HttpResponse<String> genRb = send("POST", "/api/v1/admin/ai/adaptive/proposals",
+                    Map.of("projectId", projectId, "managerId", pm.id(), "mode", "BALANCED",
+                            "cutoffAt", CUTOFF.toString(), "idempotencyKey", "selflock-gen-rb"),
+                    admin.jwt());
+            JsonNode pRbGen = MAPPER.readTree(genRb.body()).path("data");
+            String pRbId = pRbGen.path("proposalId").asText();
+            JsonNode pRbEval = MAPPER.readTree(send("POST", "/api/v1/admin/ai/adaptive/proposals/" + pRbId + "/evaluate",
+                    Map.of("evaluationAsOf", EVAL_AS_OF.toString(), "expectedVersion", pRbGen.path("version").asLong(),
+                            "idempotencyKey", "selflock-eval-rb"),
+                    admin.jwt()).body()).path("data");
+            JsonNode pRbApp = MAPPER.readTree(send("POST", "/api/v1/admin/ai/adaptive/proposals/" + pRbId + "/approve",
+                    Map.of("expectedVersion", pRbEval.path("version").asLong(),
+                            "idempotencyKey", "selflock-app-rb", "reason", "Approve for rollback test"),
+                    admin.jwt()).body()).path("data");
+            JsonNode pRbAct = MAPPER.readTree(send("POST", "/api/v1/admin/ai/adaptive/proposals/" + pRbId + "/activate",
+                    Map.of("expectedVersion", pRbApp.path("version").asLong(),
+                            "expectedScopeRevision", pRbApp.path("scopeRevision").asLong(),
+                            "idempotencyKey", "selflock-act-rb"),
+                    admin.jwt()).body()).path("data");
+            JsonNode rbBaseline = MAPPER.readTree(send("POST", "/api/v1/admin/ai/adaptive/scopes/rollback",
+                    Map.of("projectId", projectId, "managerId", pm.id(), "mode", "BALANCED",
+                            "expectedScopeRevision", pRbAct.path("scopeRevision").asLong(),
+                            "idempotencyKey", "selflock-rb-to-base", "reason", "Move back to baseline"),
+                    admin.jwt()).body()).path("data");
+            long revAfterBase = rbBaseline.path("scope").path("scopeRevision").asLong();
+
+            jdbc.update("UPDATE system_settings SET value_json = CAST(? AS jsonb) WHERE key_name = 'heuristic.weights'", driftedWeightsJson);
+            HttpResponse<String> rbTargetDrift = send("POST", "/api/v1/admin/ai/adaptive/scopes/rollback",
+                    Map.of("projectId", projectId, "managerId", pm.id(), "mode", "BALANCED",
+                            "targetProposalId", pRbId,
+                            "expectedScopeRevision", revAfterBase,
+                            "idempotencyKey", "selflock-rb-target-drift", "reason", "Try rolling back to drifted target"),
+                    admin.jwt());
+            assertThat(rbTargetDrift.statusCode()).as(rbTargetDrift.body()).isEqualTo(409);
+            assertThat(MAPPER.readTree(rbTargetDrift.body()).path("data").path("errorCode").asText())
+                    .isEqualTo("INVALID_ROLLBACK_TARGET");
+            assertThat(proposalRepo.findById(pRbId).orElseThrow().getStatus()).isEqualTo(AdaptiveBatchProposalStatus.INVALIDATED);
+        } finally {
+            jdbc.update("UPDATE system_settings SET value_json = CAST(? AS jsonb) WHERE key_name = 'heuristic.weights'", originalWeightsJson);
+            proposalService.setLearningEnabled(false);
+        }
+    }
+
+    @Test
+    void holdoutReuseDetectedAcrossDifferentEvaluationTimestampsAndCutoffs() throws Exception {
+        UserFixture admin = createUser(UserRole.ADMIN);
+        UserFixture pm = createUser(UserRole.USER);
+        UserFixture candHighFit = createUser(UserRole.USER);
+        UserFixture candLowLoad = createUser(UserRole.USER);
+        long projectId = createProjectWithManager(pm.id());
+
+        BaselineHeuristicSnapshot baseline = baselineReader.read("BALANCED");
+        seedReviewedSamples(projectId, pm.id(), candHighFit.id(), candLowLoad.id(), baseline, 20, 5, true, true);
+
+        proposalService.setLearningEnabled(true);
+        try {
+            // Proposal A at CUTOFF evaluated at EVAL_AS_OF
+            JsonNode p1Gen = MAPPER.readTree(send("POST", "/api/v1/admin/ai/adaptive/proposals",
+                    Map.of("projectId", projectId, "managerId", pm.id(), "mode", "BALANCED",
+                            "cutoffAt", CUTOFF.toString(), "idempotencyKey", "reuse-gen-1"),
+                    admin.jwt()).body()).path("data");
+            JsonNode p1Eval = MAPPER.readTree(send("POST", "/api/v1/admin/ai/adaptive/proposals/" + p1Gen.path("proposalId").asText() + "/evaluate",
+                    Map.of("evaluationAsOf", EVAL_AS_OF.toString(),
+                            "expectedVersion", p1Gen.path("version").asLong(),
+                            "idempotencyKey", "reuse-eval-1"),
+                    admin.jwt()).body()).path("data");
+            assertThat(p1Eval.path("holdoutReused").asBoolean()).isFalse();
+
+            // Proposal B at DIFFERENT cutoffAt (+60s) AND DIFFERENT evaluationAsOf (+300s), hitting exact same 5 holdout samples!
+            JsonNode p2Gen = MAPPER.readTree(send("POST", "/api/v1/admin/ai/adaptive/proposals",
+                    Map.of("projectId", projectId, "managerId", pm.id(), "mode", "BALANCED",
+                            "cutoffAt", CUTOFF.plusSeconds(60).toString(), "idempotencyKey", "reuse-gen-2"),
+                    admin.jwt()).body()).path("data");
+            JsonNode p2Eval = MAPPER.readTree(send("POST", "/api/v1/admin/ai/adaptive/proposals/" + p2Gen.path("proposalId").asText() + "/evaluate",
+                    Map.of("evaluationAsOf", EVAL_AS_OF.plusSeconds(300).toString(),
+                            "expectedVersion", p2Gen.path("version").asLong(),
+                            "idempotencyKey", "reuse-eval-2"),
+                    admin.jwt()).body()).path("data");
+
+            // Manifest SHA differs because timestamps differ, yet sample-set reuse MUST still be detected!
+            assertThat(p2Eval.path("validationManifestSha256").asText())
+                    .isNotEqualTo(p1Eval.path("validationManifestSha256").asText());
+            assertThat(p2Eval.path("holdoutReused").asBoolean()).isTrue();
+            assertThat(p2Eval.path("limitations").toString()).contains("HOLDOUT_REUSED");
+        } finally {
+            proposalService.setLearningEnabled(false);
+        }
+    }
+
     private void seedReviewedSamples(
             long projectId,
             long managerId,
@@ -677,6 +868,7 @@ class P9AdaptiveLifecyclePostgresIntegrationTest {
                 "--spring.datasource.username=" + postgres.getUsername(),
                 "--spring.datasource.password=" + postgres.getPassword(),
                 "--spring.datasource.driver-class-name=org.postgresql.Driver",
+                "--spring.datasource.hikari.connection-init-sql=SET lock_timeout = '2s'",
                 "--spring.jpa.hibernate.ddl-auto=none",
                 "--spring.flyway.enabled=false",
                 "--spring.mail.host=localhost",

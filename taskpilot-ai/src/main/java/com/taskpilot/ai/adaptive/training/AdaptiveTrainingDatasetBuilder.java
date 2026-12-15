@@ -460,6 +460,46 @@ public class AdaptiveTrainingDatasetBuilder {
                 status);
     }
 
+    /**
+     * Canonical, timestamp-independent identity of a single holdout sample.
+     * Deliberately excludes cutoffAt and evaluationAsOf so reusing the exact same
+     * validation samples under a different evaluation timestamp or cutoff is detected.
+     */
+    public record HoldoutSampleIdentity(
+            String decisionId,
+            String snapshotId,
+            Long taskId,
+            Long evaluationId,
+            Integer evaluationVersion) {
+    }
+
+    public static String computeHoldoutSampleSetDigestFromSamples(List<AdaptiveTrainingSample> samples) {
+        if (samples == null || samples.isEmpty()) {
+            return computeHoldoutSampleSetDigest(List.of());
+        }
+        List<HoldoutSampleIdentity> ids = samples.stream()
+                .map(s -> new HoldoutSampleIdentity(
+                        s.decisionId(), s.snapshotId(), s.taskId(), s.evaluationId(), s.evaluationVersion()))
+                .toList();
+        return computeHoldoutSampleSetDigest(ids);
+    }
+
+    public static String computeHoldoutSampleSetDigest(List<HoldoutSampleIdentity> sampleIdentities) {
+        List<HoldoutSampleIdentity> sorted = (sampleIdentities == null ? List.<HoldoutSampleIdentity>of() : sampleIdentities)
+                .stream()
+                .sorted(Comparator
+                        .comparing(HoldoutSampleIdentity::decisionId, Comparator.nullsLast(String::compareTo))
+                        .thenComparing(HoldoutSampleIdentity::snapshotId, Comparator.nullsLast(String::compareTo))
+                        .thenComparing(HoldoutSampleIdentity::taskId, Comparator.nullsLast(Long::compareTo))
+                        .thenComparing(HoldoutSampleIdentity::evaluationId, Comparator.nullsLast(Long::compareTo))
+                        .thenComparing(HoldoutSampleIdentity::evaluationVersion, Comparator.nullsLast(Integer::compareTo)))
+                .toList();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("identityVersion", "holdout-sample-set-v1");
+        payload.put("samples", sorted);
+        return canonicalSha256(payload);
+    }
+
     public static String computePartitionDigest(
             AdaptiveScope scope,
             String baselineFingerprint,
