@@ -197,3 +197,4 @@ class AdaptiveGridSearchTest {
                         : (val.size() < 5 ? EligibilityStatus.WAITING_VALIDATION : EligibilityStatus.READY_FOR_EVALUATION));
     }
 }
+

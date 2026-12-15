@@ -15,3 +15,4 @@ public interface AdaptiveBatchProposalSampleRepository extends JpaRepository<Ada
 
     boolean existsByProposalIdAndPartitionType(String proposalId, String partitionType);
 }
+

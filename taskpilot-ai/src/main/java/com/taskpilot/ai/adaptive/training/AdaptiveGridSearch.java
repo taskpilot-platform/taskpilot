@@ -226,3 +226,4 @@ public class AdaptiveGridSearch {
     private record EvaluatedPoint(GridPoint point, int top1Count, double mrr, double l1Distance) {
     }
 }
+

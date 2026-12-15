@@ -130,3 +130,4 @@ public final class ProjectCandidateScorer {
     public record ScoredCandidate(long candidateId, double score) {
     }
 }
+

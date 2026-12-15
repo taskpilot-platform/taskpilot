@@ -29,3 +29,4 @@ public class AdaptiveApiExceptionHandler {
                 .body(ApiResponse.error(ex.getStatus(), ex.getMessage(), errorData));
     }
 }
+

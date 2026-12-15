@@ -31,3 +31,4 @@ public interface AdaptiveBatchScopeRepository extends JpaRepository<AdaptiveBatc
     @Query("SELECT s FROM AdaptiveBatchScopeEntity s WHERE s.scopeId = :scopeId")
     Optional<AdaptiveBatchScopeEntity> findByIdForUpdate(@Param("scopeId") String scopeId);
 }
+

@@ -30,3 +30,4 @@ public class AdaptiveApiException extends RuntimeException {
                 : Collections.unmodifiableMap(new LinkedHashMap<>(params));
     }
 }
+

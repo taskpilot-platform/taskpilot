@@ -192,3 +192,4 @@ public class AdaptiveBatchProposalEntity {
     @Column(name = "version", nullable = false)
     private Long version = 0L;
 }
+

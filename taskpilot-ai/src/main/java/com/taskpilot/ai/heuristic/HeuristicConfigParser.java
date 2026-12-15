@@ -182,3 +182,4 @@ public final class HeuristicConfigParser {
         return value == null ? null : String.valueOf(value);
     }
 }
+

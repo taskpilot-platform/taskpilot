@@ -229,3 +229,4 @@ public final class AdaptiveProposalDtos {
     ) {
     }
 }
+

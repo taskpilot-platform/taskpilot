@@ -80,3 +80,4 @@ public class AdaptiveBatchAuditEventEntity {
     @Column(name = "details_json", columnDefinition = "jsonb")
     private Map<String, Object> detailsJson;
 }
+

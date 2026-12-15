@@ -21,3 +21,4 @@ public interface AdaptiveBatchAuditEventRepository extends JpaRepository<Adaptiv
 
     List<AdaptiveBatchAuditEventEntity> findByProposalIdOrderByOccurredAtDescEventIdDesc(String proposalId);
 }
+

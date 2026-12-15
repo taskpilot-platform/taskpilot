@@ -94,3 +94,4 @@ public record PartitionMetrics(
         throw new IllegalArgumentException("Selected candidate " + candidateId + " missing from ranking");
     }
 }
+

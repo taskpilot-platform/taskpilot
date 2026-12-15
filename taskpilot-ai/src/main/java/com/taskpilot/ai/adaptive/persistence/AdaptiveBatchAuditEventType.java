@@ -8,3 +8,4 @@ public enum AdaptiveBatchAuditEventType {
     ROLLBACK,
     INVALIDATE
 }
+

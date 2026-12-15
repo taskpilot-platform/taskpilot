@@ -1431,6 +1431,61 @@
           "onlyProviderVerifiedBytesProduceAReadyFileThatAnotherMemberCanList"
         ]
       }
+    },
+    "P9": {
+      "required": {
+        "com.taskpilot.ai.adaptive.ProjectCandidateScorerTest": [
+          "formulaExactLoadSignAndHalfSaturationAtZeroAndFive",
+          "equalScoreBreaksTieByAscendingCandidateIdAndPreservesHighPrecision",
+          "rejectsNaNInfinityOutOfBoundsNegativeLoadAndInvalidWeights",
+          "parityWithAutoAssignmentServiceAcrossBalancedUrgentAndTrainingModes",
+          "baselineSnapshotReaderReflectsSettingChangesImmediatelyWithoutWaitingForCacheTtl",
+          "legacySnapshotFingerprintReconstructsOnlyFromOwnStoredFieldsAndNeverBorrowsCurrentSetting"
+        ],
+        "com.taskpilot.ai.adaptive.AdaptiveTrainingDatasetBuilderTest": [
+          "temporalSplitPreventsDelayedReviewLeakageHandlesEqualityAtCutoffAndRespectsPaginationLimitOne",
+          "duplicateTaskAcrossPartitionsAndMissingSelectedOrEmptyPoolAreExcluded",
+          "twentyTrainWithFewerThanFiveValidationReturnsWaitingValidationAndCanGenerateProposal",
+          "truncatedDatasetOverFiveHundredOutcomesStopsExplicitly",
+          "nonPilotModeStopsAsUnsupportedMode"
+        ],
+        "com.taskpilot.ai.adaptive.AdaptiveGridSearchTest": [
+          "evaluatesTwentyOneAlphaPointsPlusOffGridBaselineDedupAndKeepsPerformanceFixed",
+          "validationPartitionHasZeroInfluenceOnCandidateSelectionAndIsReproducible",
+          "tieBreakPrefersHighestTop1ThenMrrThenClosestL1ToBaselineThenLowestAlpha",
+          "performanceWeightOneReturnsNoSearchSpaceAndInsufficientTrainReturnsInsufficientStatus"
+        ],
+        "com.taskpilot.ai.adaptive.AdaptiveEvaluationServiceTest": [
+          "fewerThanFiveValidationSamplesRemainsWaitingValidation",
+          "passesReviewableGateWhenTop1ImprovesByAtLeastOneAndMrrDoesNotRegress",
+          "tieOrCandidateEqualsBaselineReturnsNoImprovement",
+          "mrrRegressionBlocksReviewableEvenWhenTop1ImprovesByOne"
+        ],
+        "com.taskpilot.app.migration.EntityFlywaySchemaParityAuditTest": [
+          "testFlywayMigrationsExistAndOrdered",
+          "testAllEntityColumnsExistInFlywayMigrations"
+        ],
+        "com.taskpilot.app.migration.ReconciledFlywayIntegrationTest": [
+          "normalForwardMigrationDoesNotRequireChangingJavaRecoveryPolicy",
+          "unqualifiedForwardObjectsCannotPassCompleteValidation",
+          "metadataObjectsAreRejectedEvenBeforeHistoryExists"
+        ],
+        "com.taskpilot.app.ai.P9AdaptiveMigrationIntegrationTest": [
+          "upgradeFromV52ToV53PreservesLegacyAndP8DataEnforcesRlsConstraintsRoundTripAndPurge",
+          "freshSchemaMigratesDirectlyToV53WithZeroErrors"
+        ],
+        "com.taskpilot.app.ai.P9AdaptiveLifecyclePostgresIntegrationTest": [
+          "defaultFeatureFlagIsOffEnforcesAuthErrorsAndPreservesGlobalHandlers",
+          "fullLifecycleIdempotencyStaleVersionsNoImprovementConcurrentActivationAndRollback"
+        ],
+        "com.taskpilot.app.ai.P9AdaptiveRecommendationPostgresIntegrationTest": [
+          "activeScopeChangesRankingOnRestAndAiToolWhileIsolatingOtherScopesAndRestoringOnRollback",
+          "authoritativeInvalidationOnBaselineChangeReopenAndPmEligibilityDropsImmediatelyToBaseline"
+        ],
+        "com.taskpilot.app.ai.P9AdaptiveUatPostgresIntegrationTest": [
+          "fullLiveHttpUat_improvementAndNoImprovement_distractors_immutability_sameStateCompare_rollback_reopen"
+        ]
+      }
     }
   }
 }

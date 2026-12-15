@@ -213,3 +213,4 @@ CREATE POLICY deny_all_adaptive_batch_audit_events
     TO PUBLIC
     USING (false)
     WITH CHECK (false);
+

@@ -309,3 +309,4 @@ class ProjectCandidateScorerTest {
                 new Workload(activeTasks, "ACTIVE_TASK_COUNT", "PROJECT", "wl-rev"));
     }
 }
+

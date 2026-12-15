@@ -193,3 +193,4 @@ public class AdaptiveAuthorityAndEvidenceVerifier {
         return ProposalValidityResult.ok();
     }
 }
+

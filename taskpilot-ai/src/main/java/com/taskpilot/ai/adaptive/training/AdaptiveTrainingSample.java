@@ -40,3 +40,4 @@ public record AdaptiveTrainingSample(
         candidates = candidates == null ? List.of() : List.copyOf(candidates);
     }
 }
+

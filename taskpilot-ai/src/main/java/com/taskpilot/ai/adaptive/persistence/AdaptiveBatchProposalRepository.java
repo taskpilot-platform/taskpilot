@@ -37,3 +37,4 @@ public interface AdaptiveBatchProposalRepository extends JpaRepository<AdaptiveB
     boolean existsByScopeIdAndValidationManifestSha256AndProposalIdNot(
             String scopeId, String validationManifestSha256, String proposalId);
 }
+

@@ -37,3 +37,4 @@ public record AdaptiveScope(
         return new AdaptiveScope(projectId, managerId, PILOT_MODE);
     }
 }
+

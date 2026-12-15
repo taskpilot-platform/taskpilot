@@ -27,3 +27,4 @@ public record BaselineHeuristicSnapshot(
         return config.normalization();
     }
 }
+

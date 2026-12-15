@@ -688,3 +688,4 @@ public class AdaptiveProposalService {
         return value instanceof Number n ? n.doubleValue() : 0.0;
     }
 }
+
