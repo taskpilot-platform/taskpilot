@@ -70,6 +70,27 @@ public class RecommendationSnapshotService {
             RecommendationDifferentiationStatus differentiationStatus,
             List<InternalCandidateRanking> internalRankings,
             RecommendationRequestSource requestSource) {
+        return createSnapshot(requestingUserId, projectId, taskId, taskVersion, assignmentVersion,
+                requiredSkills, heuristicMode, strategy, weightVersion, null, rosterRevision,
+                differentiationStatus, internalRankings, requestSource);
+    }
+
+    @Transactional
+    public RecommendationSnapshotEntity createSnapshot(
+            Long requestingUserId,
+            Long projectId,
+            Long taskId,
+            Long taskVersion,
+            Long assignmentVersion,
+            List<String> requiredSkills,
+            String heuristicMode,
+            HeuristicStrategy strategy,
+            String weightVersion,
+            String baselineFingerprint,
+            String rosterRevision,
+            RecommendationDifferentiationStatus differentiationStatus,
+            List<InternalCandidateRanking> internalRankings,
+            RecommendationRequestSource requestSource) {
 
         if (projectId == null) {
             throw new IllegalArgumentException("Project ID is required for recommendation snapshot");
@@ -124,6 +145,7 @@ public class RecommendationSnapshotService {
                 .performanceWeight(perfWeight)
                 .normalizationContract(RecommendationSnapshotEntity.DEFAULT_NORMALIZATION_CONTRACT)
                 .weightVersion((weightVersion == null || weightVersion.isBlank()) ? "baseline-v1" : weightVersion)
+                .baselineFingerprint((baselineFingerprint == null || baselineFingerprint.isBlank()) ? null : baselineFingerprint.trim())
                 .rosterRevision(rosterRevision)
                 .synthetic(Boolean.FALSE)
                 .candidates(new ArrayList<>())

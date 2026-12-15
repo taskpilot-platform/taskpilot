@@ -1,5 +1,8 @@
 package com.taskpilot.ai.service;
 
+import com.taskpilot.ai.adaptive.scoring.ProjectCandidateScorer;
+import com.taskpilot.ai.adaptive.scoring.ResolvedHeuristicContext;
+import com.taskpilot.ai.adaptive.scoring.ScopedHeuristicResolver;
 import com.taskpilot.ai.assignment.port.out.AiAuditPort;
 import com.taskpilot.ai.dto.AutoAssignmentResponse;
 import com.taskpilot.ai.dto.CandidateScore;
@@ -62,8 +65,10 @@ public class AutoAssignmentService {
     private final StreamingChatModel explanationModel;
     private final long explanationTimeoutMs;
     private final String explanationModelName;
+    private final ProjectCandidateScorer candidateScorer = new ProjectCandidateScorer();
     private RecommendationSnapshotService recommendationSnapshotService;
     private TaskCommandPort taskCommandPort;
+    private ScopedHeuristicResolver scopedHeuristicResolver;
     private boolean telemetryEnabled = true;
 
     @Autowired(required = false)
@@ -74,6 +79,11 @@ public class AutoAssignmentService {
         this.recommendationSnapshotService = recommendationSnapshotService;
         this.taskCommandPort = taskCommandPort;
         this.telemetryEnabled = telemetryEnabled;
+    }
+
+    @Autowired(required = false)
+    void setScopedHeuristicResolver(@Autowired(required = false) ScopedHeuristicResolver scopedHeuristicResolver) {
+        this.scopedHeuristicResolver = scopedHeuristicResolver;
     }
 
     public void setTelemetryEnabled(boolean telemetryEnabled) {
@@ -193,7 +203,8 @@ public class AutoAssignmentService {
                 .filter(Objects::nonNull).map(String::trim).filter(skill -> !skill.isEmpty())
                 .map(skill -> skill.toLowerCase(Locale.ROOT)).distinct().toList();
         String mode = resolveHeuristicMode(projectId);
-        HeuristicStrategy strategy = heuristicStrategyFactory.resolve(mode);
+        ResolvedHeuristicContext resolvedContext = resolveHeuristicContext(projectId, requestingUserId, mode);
+        HeuristicStrategy strategy = resolvedContext.strategy();
         validateNormalization(strategy, mode);
 
         Set<Long> included = includeUserIds == null ? Set.of() : includeUserIds;
@@ -229,7 +240,8 @@ public class AutoAssignmentService {
             List<InternalCandidateRanking> internalRankings = ranked.stream()
                     .map(r -> toInternalRanking(r, mode, hasRequirements))
                     .toList();
-            String weightVersion = heuristicStrategyFactory.resolveWeightVersion(mode);
+            String weightVersion = resolvedContext.weightVersion();
+            String baselineFingerprint = resolvedContext.baselineFingerprint();
             String rosterRevision = projectMemberPort.computeProjectRosterRevision(projectId);
             RecommendationRequestSource effectiveSource = requestSource != null
                     ? requestSource
@@ -245,6 +257,7 @@ public class AutoAssignmentService {
                     mode,
                     strategy,
                     weightVersion,
+                    baselineFingerprint,
                     rosterRevision,
                     diffStatus,
                     internalRankings,
@@ -258,6 +271,8 @@ public class AutoAssignmentService {
                 .scoringModelVersion(NormalizedScores.PROJECT_RANKING_VERSION).differentiationStatus(differentiation)
                 .snapshotId(snapshotId).taskId(taskId)
                 .taskVersion(snapshotId == null ? null : capturedTaskVersion)
+                .weightSource(resolvedContext.source().name())
+                .weightVersion(resolvedContext.weightVersion())
                 .aiExplanation(ranked.isEmpty() ? "No eligible members are currently available for assignment." : null)
                 .build();
     }
@@ -309,13 +324,27 @@ public class AutoAssignmentService {
         }
     }
 
+    private ResolvedHeuristicContext resolveHeuristicContext(Long projectId, Long requestingUserId, String mode) {
+        if (scopedHeuristicResolver != null && projectId != null && requestingUserId != null) {
+            return scopedHeuristicResolver.resolve(projectId, requestingUserId, mode);
+        }
+        HeuristicStrategy strategy = heuristicStrategyFactory.resolve(mode);
+        String weightVersion = heuristicStrategyFactory.resolveWeightVersion(mode);
+        return ResolvedHeuristicContext.baseline(
+                null,
+                strategy,
+                (weightVersion == null || weightVersion.isBlank()) ? "baseline-v1" : weightVersion,
+                null,
+                null,
+                ResolvedHeuristicContext.FallbackReason.NONE);
+    }
+
     private RankedCandidate scoreCandidate(UserProfileDto user, TaskAssignmentMetrics metrics,
             List<String> requiredSkills, HeuristicStrategy strategy) {
         double fit = requiredSkills.isEmpty() ? 0.5
                 : calculateFitScore(userSkillPort.findByUserIdWithSkill(user.id()), requiredSkills);
-        var normalized = NormalizedScores.forProjectTasks(fit, metrics.workload().activeTaskCount(),
-                metrics.performance().score());
-        double score = strategy.score(normalized);
+        double score = candidateScorer.score(fit, metrics.workload().activeTaskCount(),
+                metrics.performance().score(), strategy.weights());
         return new RankedCandidate(user, metrics, fit, score);
     }
 
