@@ -77,7 +77,7 @@ class ReconciledFlywayIntegrationTest {
 
         var upgraded = flyway(url, "flyway_schema_history_v2");
         int pending = upgraded.info().pending().length;
-        assertThat(pending).isEqualTo(10); // V43 (main Egress) + V44..V52 (remediation)
+        assertThat(pending).isEqualTo(11); // V43 (main Egress) + V44..V53 (remediation + P9 adaptive batch)
         assertThat(upgraded.migrate().migrationsExecuted).isEqualTo(pending);
         assertThat(upgraded.validateWithResult().validationSuccessful).isTrue();
         assertThat(upgraded.migrate().migrationsExecuted).isZero();
@@ -87,7 +87,7 @@ class ReconciledFlywayIntegrationTest {
                     .isEqualTo(v42Checksum);
             assertThat(scalar(connection,
                     "SELECT max(version::int) FROM taskpilot_migrations.flyway_schema_history_v2 WHERE success"))
-                    .isEqualTo("52");
+                    .isEqualTo("53");
             assertThat(scalar(connection, "SELECT email FROM public.users WHERE id=8002"))
                     .isEqualTo("existing-v42@example.invalid");
             assertThat(scalar(connection,
@@ -95,6 +95,8 @@ class ReconciledFlywayIntegrationTest {
                     .isEqualTo("1");
             assertThat(scalar(connection, "SELECT to_regclass('public.adaptive_reviewed_outcomes')::text"))
                     .isEqualTo("adaptive_reviewed_outcomes");
+            assertThat(scalar(connection, "SELECT to_regclass('public.adaptive_batch_proposals')::text"))
+                    .isEqualTo("adaptive_batch_proposals");
         }
     }
 

@@ -87,7 +87,8 @@ public class BaselineHeuristicSnapshotReader {
      * never borrows the current system setting's fingerprint.
      */
     public static String resolveSnapshotBaselineFingerprint(RecommendationSnapshotEntity snapshot) {
-        return resolveSnapshotBaselineFingerprint(snapshot, null);
+        return resolveSnapshotBaselineFingerprint(snapshot,
+                snapshot != null ? snapshot.getBaselineFingerprint() : null);
     }
 
     public static String resolveSnapshotBaselineFingerprint(

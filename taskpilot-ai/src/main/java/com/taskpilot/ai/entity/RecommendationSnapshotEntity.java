@@ -82,6 +82,9 @@ public class RecommendationSnapshotEntity {
     @Column(name = "weight_version", nullable = false, length = 64)
     private String weightVersion = "baseline-v1";
 
+    @Column(name = "baseline_fingerprint", length = 64)
+    private String baselineFingerprint;
+
     @Column(name = "roster_revision", length = 64)
     private String rosterRevision;
 
