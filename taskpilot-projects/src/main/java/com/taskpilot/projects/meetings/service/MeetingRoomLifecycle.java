@@ -157,9 +157,42 @@ public class MeetingRoomLifecycle {
             }
             meeting.setRoomCleanupAt(now.plus(Duration.ofMinutes(5)));
         } else {
-            log.warn("Meeting provider termination pending for meeting {} ({})", meeting.getId(), outcome);
-            meeting.setRoomCleanupAt(now.plusSeconds(outcome == MeetingRoomGateway.Outcome.PERMANENT ? 120 : 20));
+            Instant anchor = resolveTerminationAnchor(meeting, now, ended);
+            Duration elapsed = Duration.between(anchor, now);
+            if (outcome == MeetingRoomGateway.Outcome.PERMANENT && elapsed.compareTo(LEGACY_TOKEN_WINDOW) >= 0) {
+                meeting.setRoomCleanupAt(null);
+                log.error("Stopping provider termination retries for meeting {} after {} due to persistent PERMANENT failure",
+                        meeting.getId(), elapsed);
+                return;
+            }
+            Duration delay = nextTerminationRetryDelay(outcome, elapsed);
+            log.warn("Meeting provider termination pending for meeting {} ({}); next retry in {}s",
+                    meeting.getId(), outcome, delay.toSeconds());
+            meeting.setRoomCleanupAt(now.plus(delay));
         }
+    }
+
+    private Instant resolveTerminationAnchor(ProjectMeetingEntity meeting, Instant now, boolean ended) {
+        if (meeting.getEndingRequestedAt() != null) {
+            return meeting.getEndingRequestedAt();
+        }
+        if (ended && meeting.getEndedAt() != null) {
+            return meeting.getEndedAt();
+        }
+        meeting.setEndingRequestedAt(now);
+        return now;
+    }
+
+    private Duration nextTerminationRetryDelay(MeetingRoomGateway.Outcome outcome, Duration elapsed) {
+        Duration safeElapsed = elapsed.isNegative() ? Duration.ZERO : elapsed;
+        if (outcome == MeetingRoomGateway.Outcome.PERMANENT) {
+            if (safeElapsed.compareTo(Duration.ofMinutes(10)) < 0) return Duration.ofMinutes(2);
+            if (safeElapsed.compareTo(Duration.ofHours(1)) < 0) return Duration.ofMinutes(15);
+            return Duration.ofHours(1);
+        }
+        if (safeElapsed.compareTo(Duration.ofMinutes(10)) < 0) return Duration.ofSeconds(20);
+        if (safeElapsed.compareTo(Duration.ofHours(1)) < 0) return Duration.ofMinutes(2);
+        return Duration.ofMinutes(10);
     }
 
     private void reconcileAttendance(ProjectMeetingEntity meeting, Instant now) {
@@ -176,6 +209,13 @@ public class MeetingRoomLifecycle {
                         p.identity().equals("user_" + row.getUserId()) && p.sid().equals(row.getProviderSid()));
                 if (!stillConnected) row.setLeftAt(now);
             }
+            meeting.setRoomCleanupAt(now.plusSeconds(45));
+            return;
+        }
+        if (result.outcome() == MeetingRoomGateway.Outcome.PERMANENT) {
+            log.warn("Meeting attendance sync failed permanently for meeting {}; backing off for 300s", meeting.getId());
+            meeting.setRoomCleanupAt(now.plusSeconds(300));
+            return;
         }
         meeting.setRoomCleanupAt(now.plusSeconds(45));
     }

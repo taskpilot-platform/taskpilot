@@ -75,11 +75,25 @@ public class LiveKitTokenService {
         return signedToken(identity, displayName, videoGrants, metadataJson, TOKEN_TTL_MS);
     }
 
-    public String createRoomServiceToken(String roomName, boolean create) {
-        Map<String, Object> grants = create
+    public enum RoomServiceGrant {
+        /** Required by LiveKit RoomService CreateRoom and DeleteRoom endpoints. */
+        ROOM_CREATE,
+        /** Required by room-scoped admin endpoints such as ListParticipants and RemoveParticipant. */
+        ROOM_ADMIN
+    }
+
+    public String createRoomServiceToken(String roomName, RoomServiceGrant grant) {
+        Map<String, Object> grants = grant == RoomServiceGrant.ROOM_CREATE
                 ? Map.of("roomCreate", true)
                 : Map.of("roomAdmin", true, "room", roomName);
         return signedToken("taskpilot-room-service", "TaskPilot", grants, "{}", 30_000);
+    }
+
+    public String createRoomServiceToken(String roomName, boolean create) {
+        return createRoomServiceToken(
+                roomName,
+                create ? RoomServiceGrant.ROOM_CREATE : RoomServiceGrant.ROOM_ADMIN
+        );
     }
 
     public boolean verifiesWebhook(String authorization, byte[] body) {

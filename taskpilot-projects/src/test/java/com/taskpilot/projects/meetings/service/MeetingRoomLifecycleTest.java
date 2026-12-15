@@ -14,6 +14,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -84,6 +85,52 @@ class MeetingRoomLifecycleTest {
         assertNull(joined.getLeftAt());
 
         lifecycle.retryDueRooms();
+        assertEquals(ProjectMeetingStatus.ENDED, meeting.getStatus());
+        assertNotNull(meeting.getEndedAt());
+        assertNotNull(joined.getLeftAt());
+    }
+
+    @Test
+    void permanentFailureBacksOffProgressivelyAndStopsAfterLegacyTokenWindow() {
+        meeting.setStatus(ProjectMeetingStatus.ENDING);
+        when(gateway.terminateRoom(meeting.getRoomName())).thenReturn(MeetingRoomGateway.Outcome.PERMANENT);
+        when(meetings.findTop5ByRoomCleanupAtBeforeOrderByRoomCleanupAtAsc(any())).thenReturn(List.of(meeting));
+
+        Instant base = Instant.now();
+        meeting.setEndingRequestedAt(base.minus(Duration.ofMinutes(20)));
+        meeting.setRoomCleanupAt(base.minusSeconds(1));
+        lifecycle.retryDueRooms();
+        assertNotNull(meeting.getRoomCleanupAt());
+        Duration midDelay = Duration.between(base, meeting.getRoomCleanupAt());
+        assertTrue(midDelay.toMinutes() >= 14 && midDelay.toMinutes() <= 16,
+                "Expected ~15m backoff after 20m elapsed, got " + midDelay);
+
+        meeting.setEndingRequestedAt(base.minus(Duration.ofHours(2)));
+        meeting.setRoomCleanupAt(base.minusSeconds(1));
+        lifecycle.retryDueRooms();
+        assertNotNull(meeting.getRoomCleanupAt());
+        Duration longDelay = Duration.between(base, meeting.getRoomCleanupAt());
+        assertTrue(longDelay.toMinutes() >= 59 && longDelay.toMinutes() <= 61,
+                "Expected ~60m backoff after 2h elapsed, got " + longDelay);
+
+        meeting.setEndingRequestedAt(base.minus(Duration.ofHours(13)));
+        meeting.setRoomCleanupAt(base.minusSeconds(1));
+        lifecycle.retryDueRooms();
+        assertNull(meeting.getRoomCleanupAt(), "Permanent failure past legacy token window must stop retrying");
+    }
+
+    @Test
+    void stuckEndingMeetingPastWindowStillSelfHealsWhenProviderRecovers() {
+        var joined = ProjectMeetingParticipantEntity.builder().joinedAt(Instant.now().minus(Duration.ofDays(2))).build();
+        meeting.setStatus(ProjectMeetingStatus.ENDING);
+        meeting.setEndingRequestedAt(Instant.now().minus(Duration.ofDays(2)));
+        meeting.setRoomCleanupAt(Instant.now().minusSeconds(30));
+        when(rows.findByMeetingIdAndLeftAtIsNullOrderByJoinedAtAsc(4L)).thenReturn(List.of(joined));
+        when(gateway.terminateRoom(meeting.getRoomName())).thenReturn(MeetingRoomGateway.Outcome.NOT_FOUND);
+        when(meetings.findTop5ByRoomCleanupAtBeforeOrderByRoomCleanupAtAsc(any())).thenReturn(List.of(meeting));
+
+        lifecycle.retryDueRooms();
+
         assertEquals(ProjectMeetingStatus.ENDED, meeting.getStatus());
         assertNotNull(meeting.getEndedAt());
         assertNotNull(joined.getLeftAt());
