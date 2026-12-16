@@ -1,10 +1,24 @@
-# Trạng thái bàn giao P1–P8
+# Trạng thái bàn giao remediation
+
+## Cập nhật hiện tại — 16/12/2026, P9 verified và chuẩn bị P10–P11
+
+Mốc backend code đã kiểm chứng `5326e35c8394e0d406417d05ee93a69244b324e9` (sau đó chỉ cập nhật tài liệu), frontend HEAD `cdc1db20d5d5fe9ac622a9408df66aff05a7c694`, cùng nhánh `feat/adaptive-batch-learning`.70 file FE fixes đã rà và chia3 commit `e9f3b84` (blur), `4b89fbb` (E2E fixtures), `cdc1db2` (type/hook/lint); FE working tree sạch, chưa push/merge/deploy. Snapshot và commit manifest mới ở `D:/HK6-UIT/DA1/scratch/p9-fe-finalize-20261216/`; snapshot browser gate gốc ở `scratch/p9-fixes-20261216/`. Phần lịch sử bên dưới giữ nguyên theo mốc cũ; không dùng trạng thái P9 đang chờ quyết định ở mốc đó làm trạng thái hiện tại.
+
+- **P9 CODE_VERIFIED:** R2 đã chọn batch grid search, tối thiểu20 train +5 temporal holdout, approval tách activation, CAS/version/audit, rollback và invalidation. Không gọi đây là online OGD. Thiết kế/bằng chứng: `D:/HK6-UIT/DA1/docs/superpowers/handoff/manual-agy/P9-2026-12-15/` (`DESIGN.md`, `CODEX-FIXES.md`, `DEMO.md`).
+- **Local gates:** BE clean verify871/871 (166 suites); mandatory fresh/upgrade integration34/34; verifier P0–P7 và P9 PASS (manifest không có P8 riêng). FE Vitest251/251 (49 files), build PASS, strict ESLint0 errors/0 warnings, Chromium352/352 với retries=0, real-backend isolated Adaptive UAT1/1. Logs: `scratch/p9-codex-full-20261216` và `scratch/p9-fixes-20261216` dưới workspace `D:/HK6-UIT/DA1`.
+- **Demo local:** FE `http://127.0.0.1:5179`, BE18089, PostgreSQL17 dedicated DB/volume; seed bằng real HTTP workflow. Đã chạy UI approve→activate→rank change→rollback, restore archive và restart; proposal được để lại REVIEWABLE với runtime baseline. Runner/log/backup: `D:/HK6-UIT/DA1/scratch/p9-demo-20261216`. Mẫu20+5 chỉ minh họa preference alignment, không chứng minh hiệu quả sản xuất.
+- **P10:** Burndown/Velocity lịch sử API/UI chưa triển khai; workload hiện tại có sẵn. RAG lifecycle/RBAC/concurrency có code/test nhưng thiếu bộ≥50 câu có nhãn và báo cáo hiện tại. Micrometer/OTLP/Prometheus registry và dedicated scrape security đã có; thiếu inventory phần còn lại và bằng chứng tải STOMP10/50/100, scrape/media thật.
+- **P11:** Local gates và review/commit FE fixes đã làm. Sau dọn whitespace6 file mới, đã chạy lại251/251 Vitest, build và strict lint PASS;64 file còn lại giữ nguyên byte so với browser gate. Còn legacy upgrade matrix, audit compatibility/traceability, external acceptance và release handoff. Chưa merge/push/deploy trong lượt này.
+- **EXTERNAL_PENDING P4/P7/P10:** ACL Drive cũ, LiveKit4/6 người, Egress/B2/Drive thật, Grafana Cloud, HF playback load và RAG labeled live quality. Không suy ra acceptance từ unit/mocked browser tests.
+- **Flyway read-only 06:20:39Z:** shared52/main52/local53, suggested next54, no conflict; đây không phải giữ chỗ version. Chưa applyV53 lên DB chung. Kiểm tra lại current-main/history và phối hợp PR trước merge.
+
+Đã chuẩn bị readiness matrix và bốn implementation plans tại `D:/HK6-UIT/DA1/docs/superpowers/plans/2026-12-16-{remediation-readiness,p10-analytics,p10-rag-evaluation,p10-observability-load,p11-release-completion}.md`. Checklist trong các plan là việc tương lai, chưa được đánh dấu đã triển khai. Ưu tiên tiếp theo: P10.1 history contract → API → UI; các mảng còn lại triển khai theo plan riêng.
 
 ## Chẩn đoán Copilot RAG ngày 04/12/2026
 
 Phiên 958 không ghi nhận gọi tool dù tài liệu đề cương đã READY (31 chunks, project 405). Bản sửa được tiếp tục ngày 07/12 trên nhánh `fix/copilot-rag-missing-tool` ở cả backend/frontend, đã cập nhật từ `main` mới và bổ sung bảo toàn quy tắc RAG trong retry Gemma. Xem [bằng chứng, nguyên nhân và kiểm chứng](COPILOT_RAG_MISSING_TOOL_2026-12-04.md) để phân biệt kiểm thử local, merge và triển khai.
 
-## Mốc bàn giao P1–P8
+## Mốc bàn giao P1–P8 (lịch sử, đã có cập nhật phía trên)
 
 Mốc mã nguồn đã kiểm chứng là backend `ba1e8a4` và frontend `ff3b71d` trên nhánh `fix/full-remediation` của mỗi repo.
 
