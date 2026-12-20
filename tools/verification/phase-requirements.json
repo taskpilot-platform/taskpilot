@@ -1479,7 +1479,10 @@
           "defaultFeatureFlagIsOffEnforcesAuthErrorsAndPreservesGlobalHandlers",
           "fullLifecycleIdempotencyStaleVersionsNoImprovementConcurrentActivationAndRollback",
           "invalidationDuringEvaluateApproveActivateAndRollbackNeverSelfLocksAndCommits409",
-          "holdoutReuseDetectedAcrossDifferentEvaluationTimestampsAndCutoffs"
+          "holdoutReuseDetectedAcrossDifferentEvaluationTimestampsAndCutoffs",
+          "concurrentFirstScopeGenerationRetriesOutsideTheAbortedTransaction",
+          "concurrentSameGenerationKeyReplaysAfterScopeSerialization",
+          "concurrentEvaluationsWaitForScopeLockAndCannotBothClaimFreshHoldout"
         ],
         "com.taskpilot.app.ai.P9AdaptiveRecommendationPostgresIntegrationTest": [
           "activeScopeChangesRankingOnRestAndAiToolWhileIsolatingOtherScopesAndRestoringOnRollback",

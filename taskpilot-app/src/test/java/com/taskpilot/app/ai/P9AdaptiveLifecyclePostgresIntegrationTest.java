@@ -680,6 +680,117 @@ class P9AdaptiveLifecyclePostgresIntegrationTest {
         }
     }
 
+    @Test
+    void concurrentFirstScopeGenerationRetriesOutsideTheAbortedTransaction() throws Exception {
+        concurrentGenerationMustReplayOrSucceed(false);
+    }
+
+    @Test
+    void concurrentSameGenerationKeyReplaysAfterScopeSerialization() throws Exception {
+        concurrentGenerationMustReplayOrSucceed(true);
+    }
+
+    private void concurrentGenerationMustReplayOrSucceed(boolean sameKey) throws Exception {
+        UserFixture admin = createUser(UserRole.ADMIN);
+        UserFixture pm = createUser(UserRole.USER);
+        UserFixture fit = createUser(UserRole.USER);
+        UserFixture load = createUser(UserRole.USER);
+        long project = createProjectWithManager(pm.id());
+        seedReviewedSamples(project, pm.id(), fit.id(), load.id(), baselineReader.read("BALANCED"),20,5,true,true);
+        proposalService.setLearningEnabled(true);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try (Connection blocker = DriverManager.getConnection(postgres.getJdbcUrl(),postgres.getUsername(),postgres.getPassword())) {
+            Map<String,Object> first = Map.of("projectId",project,"managerId",pm.id(),"mode","BALANCED",
+                    "cutoffAt",CUTOFF.toString(),"idempotencyKey","concurrent-generate-1-"+project);
+            if (sameKey) {
+                HttpResponse<String> initialized = send("POST","/api/v1/admin/ai/adaptive/proposals",
+                        Map.of("projectId",project,"managerId",pm.id(),"mode","BALANCED","cutoffAt",CUTOFF.toString(),
+                                "idempotencyKey","initialize-scope-"+project),admin.jwt());
+                assertThat(initialized.statusCode()).as(initialized.body()).isEqualTo(200);
+            }
+            Map<String,Object> second = sameKey ? first : Map.of("projectId",project,"managerId",pm.id(),"mode","BALANCED",
+                    "cutoffAt",CUTOFF.toString(),"idempotencyKey","concurrent-generate-2-"+project);
+            blocker.setAutoCommit(false);
+            try (Statement statement = blocker.createStatement()) {
+                statement.execute("LOCK TABLE public."+(sameKey ? "adaptive_batch_proposals" : "adaptive_batch_scopes")+" IN SHARE MODE");
+            }
+            CountDownLatch ready = new CountDownLatch(2);
+            CountDownLatch start = new CountDownLatch(1);
+            var a = pool.submit(() -> { ready.countDown(); start.await(); return send("POST","/api/v1/admin/ai/adaptive/proposals",first,admin.jwt()); });
+            var b = pool.submit(() -> { ready.countDown(); start.await(); return send("POST","/api/v1/admin/ai/adaptive/proposals",second,admin.jwt()); });
+            assertThat(ready.await(10,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            awaitTwoBlockedOrFinished(a,b);
+            assertThat(a.isDone()).isFalse();
+            assertThat(b.isDone()).isFalse();
+            blocker.commit();
+            HttpResponse<String> ra = a.get(30,java.util.concurrent.TimeUnit.SECONDS);
+            HttpResponse<String> rb = b.get(30,java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(ra.statusCode()).as(ra.body()).isEqualTo(200);
+            assertThat(rb.statusCode()).as(rb.body()).isEqualTo(200);
+            String pa = MAPPER.readTree(ra.body()).path("data").path("proposalId").asText();
+            String pb = MAPPER.readTree(rb.body()).path("data").path("proposalId").asText();
+            if (sameKey) assertThat(pb).isEqualTo(pa); else assertThat(pb).isNotEqualTo(pa);
+        } finally {
+            pool.shutdownNow();
+            proposalService.setLearningEnabled(false);
+        }
+    }
+
+    @Test
+    void concurrentEvaluationsWaitForScopeLockAndCannotBothClaimFreshHoldout() throws Exception {
+        UserFixture admin = createUser(UserRole.ADMIN);
+        UserFixture pm = createUser(UserRole.USER);
+        UserFixture fit = createUser(UserRole.USER);
+        UserFixture load = createUser(UserRole.USER);
+        long project = createProjectWithManager(pm.id());
+        seedReviewedSamples(project,pm.id(),fit.id(),load.id(),baselineReader.read("BALANCED"),20,5,true,true);
+        proposalService.setLearningEnabled(true);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try (Connection blocker = DriverManager.getConnection(postgres.getJdbcUrl(),postgres.getUsername(),postgres.getPassword())) {
+            JsonNode p1 = MAPPER.readTree(send("POST","/api/v1/admin/ai/adaptive/proposals",
+                    Map.of("projectId",project,"managerId",pm.id(),"mode","BALANCED","cutoffAt",CUTOFF.toString(),"idempotencyKey","concurrent-eval-gen1"),admin.jwt()).body()).path("data");
+            JsonNode p2 = MAPPER.readTree(send("POST","/api/v1/admin/ai/adaptive/proposals",
+                    Map.of("projectId",project,"managerId",pm.id(),"mode","BALANCED","cutoffAt",CUTOFF.plusSeconds(60).toString(),"idempotencyKey","concurrent-eval-gen2"),admin.jwt()).body()).path("data");
+            blocker.setAutoCommit(false);
+            try (var statement = blocker.prepareStatement("SELECT scope_id FROM public.adaptive_batch_scopes WHERE project_id=? FOR UPDATE")) {
+                statement.setLong(1,project);
+                statement.executeQuery().close();
+            }
+            CountDownLatch ready = new CountDownLatch(2);
+            CountDownLatch start = new CountDownLatch(1);
+            var a = pool.submit(() -> { ready.countDown(); start.await(); return send("POST","/api/v1/admin/ai/adaptive/proposals/"+p1.path("proposalId").asText()+"/evaluate",
+                    Map.of("evaluationAsOf",EVAL_AS_OF.toString(),"expectedVersion",p1.path("version").asLong(),"idempotencyKey","concurrent-eval1"),admin.jwt()); });
+            var b = pool.submit(() -> { ready.countDown(); start.await(); return send("POST","/api/v1/admin/ai/adaptive/proposals/"+p2.path("proposalId").asText()+"/evaluate",
+                    Map.of("evaluationAsOf",EVAL_AS_OF.plusSeconds(300).toString(),"expectedVersion",p2.path("version").asLong(),"idempotencyKey","concurrent-eval2"),admin.jwt()); });
+            assertThat(ready.await(10,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            awaitTwoBlockedOrFinished(a,b);
+            assertThat(a.isDone()).as("Evaluation must participate in scope serialization").isFalse();
+            assertThat(b.isDone()).as("Evaluation must participate in scope serialization").isFalse();
+            blocker.commit();
+            HttpResponse<String> ra = a.get(30,java.util.concurrent.TimeUnit.SECONDS);
+            HttpResponse<String> rb = b.get(30,java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(ra.statusCode()).as(ra.body()).isEqualTo(200);
+            assertThat(rb.statusCode()).as(rb.body()).isEqualTo(200);
+            assertThat(List.of(MAPPER.readTree(ra.body()).path("data").path("holdoutReused").asBoolean(),
+                    MAPPER.readTree(rb.body()).path("data").path("holdoutReused").asBoolean())).containsExactlyInAnyOrder(false,true);
+        } finally {
+            pool.shutdownNow();
+            proposalService.setLearningEnabled(false);
+        }
+    }
+
+    private void awaitTwoBlockedOrFinished(java.util.concurrent.Future<?> a, java.util.concurrent.Future<?> b) throws Exception {
+        long deadline = System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(8);
+        while (System.nanoTime()<deadline) {
+            Integer waiting = jdbc.queryForObject("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%adaptive_batch_%'",Integer.class);
+            if (a.isDone() || b.isDone() || (waiting != null && waiting>=2)) return;
+            Thread.sleep(25);
+        }
+        throw new AssertionError("Concurrent requests did not reach PostgreSQL lock barrier");
+    }
+
     private void seedReviewedSamples(
             long projectId,
             long managerId,

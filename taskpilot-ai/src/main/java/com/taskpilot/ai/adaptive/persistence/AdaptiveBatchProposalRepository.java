@@ -17,6 +17,10 @@ public interface AdaptiveBatchProposalRepository extends JpaRepository<AdaptiveB
     Optional<AdaptiveBatchProposalEntity> findByCreatedByUserIdAndIdempotencyKey(
             Long createdByUserId, String idempotencyKey);
 
+    // A scalar peek does not cache stale proposal state before waiting for the scope lock.
+    @Query("SELECT p.scopeId FROM AdaptiveBatchProposalEntity p WHERE p.proposalId = :proposalId")
+    Optional<String> findScopeIdByProposalId(@Param("proposalId") String proposalId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT p FROM AdaptiveBatchProposalEntity p WHERE p.proposalId = :proposalId")
     Optional<AdaptiveBatchProposalEntity> findByIdForUpdate(@Param("proposalId") String proposalId);

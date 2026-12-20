@@ -41,6 +41,9 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -77,6 +80,7 @@ public class AdaptiveProposalService {
     private final BaselineHeuristicSnapshotReader baselineSnapshotReader;
     private final AdaptiveAuthorityAndEvidenceVerifier authorityVerifier;
     private final Clock clock;
+    private final TransactionTemplate generationTransaction;
 
     @Value("${ai.adaptive.learning-enabled:false}")
     private boolean learningEnabled = false;
@@ -91,7 +95,8 @@ public class AdaptiveProposalService {
             AdaptiveGridSearch gridSearch,
             BaselineHeuristicSnapshotReader baselineSnapshotReader,
             AdaptiveAuthorityAndEvidenceVerifier authorityVerifier,
-            Optional<Clock> clock) {
+            Optional<Clock> clock,
+            PlatformTransactionManager transactionManager) {
         this.scopeRepository = scopeRepository;
         this.proposalRepository = proposalRepository;
         this.sampleRepository = sampleRepository;
@@ -101,6 +106,8 @@ public class AdaptiveProposalService {
         this.baselineSnapshotReader = baselineSnapshotReader;
         this.authorityVerifier = authorityVerifier;
         this.clock = clock != null ? clock.orElse(Clock.systemUTC()) : Clock.systemUTC();
+        this.generationTransaction = new TransactionTemplate(transactionManager);
+        this.generationTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     public boolean isLearningEnabled() {
@@ -111,8 +118,22 @@ public class AdaptiveProposalService {
         this.learningEnabled = learningEnabled;
     }
 
-    @Transactional
     public ProposalDetailDto generateProposal(long actorUserId, GenerateProposalRequest request) {
+        try {
+            return generationTransaction.execute(status -> generateProposalInTx(actorUserId, request));
+        } catch (DataIntegrityViolationException firstConflict) {
+            // PostgreSQL aborts the losing transaction on a unique violation. Only
+            // replay after TransactionTemplate has rolled it back and released locks.
+            try {
+                return generationTransaction.execute(status -> generateProposalInTx(actorUserId, request));
+            } catch (DataIntegrityViolationException secondConflict) {
+                throw new AdaptiveApiException(HttpStatus.CONFLICT.value(), "PROPOSAL_CONFLICT",
+                        "Concurrent proposal generation conflict; please retry.");
+            }
+        }
+    }
+
+    private ProposalDetailDto generateProposalInTx(long actorUserId, GenerateProposalRequest request) {
         if (!learningEnabled) {
             throw new AdaptiveApiException(
                     HttpStatus.CONFLICT.value(),
@@ -255,23 +276,7 @@ public class AdaptiveProposalService {
                 .requestPayloadSha256(payloadSha)
                 .build();
 
-        try {
-            proposal = proposalRepository.saveAndFlush(proposal);
-        } catch (DataIntegrityViolationException ex) {
-            AdaptiveBatchProposalEntity raced = proposalRepository
-                    .findByCreatedByUserIdAndIdempotencyKey(actorUserId, trimmedKey)
-                    .orElseThrow(() -> new AdaptiveApiException(
-                            HttpStatus.CONFLICT.value(),
-                            "PROPOSAL_CONFLICT",
-                            "Concurrent proposal generation conflict; please retry."));
-            if (!Objects.equals(raced.getRequestPayloadSha256(), payloadSha)) {
-                throw new AdaptiveApiException(
-                        HttpStatus.CONFLICT.value(),
-                        "IDEMPOTENCY_PAYLOAD_MISMATCH",
-                        "Idempotency key was already used with a different proposal generation request.");
-            }
-            return toDetailDto(raced, scopeEntity);
-        }
+        proposal = proposalRepository.saveAndFlush(proposal);
 
         List<AdaptiveBatchProposalSampleEntity> frozenTrainSamples = toSampleEntities(
                 proposalId, "TRAIN", dataset.trainSamples(), dataset.trainManifestSha256(), now);
@@ -542,8 +547,7 @@ public class AdaptiveProposalService {
         if (existing.isPresent()) {
             return existing.get();
         }
-        try {
-            return scopeRepository.saveAndFlush(AdaptiveBatchScopeEntity.builder()
+        return scopeRepository.saveAndFlush(AdaptiveBatchScopeEntity.builder()
                     .scopeId("ab-scope-" + UUID.randomUUID())
                     .projectId(scope.projectId())
                     .managerId(scope.managerId())
@@ -553,13 +557,6 @@ public class AdaptiveProposalService {
                     .createdAt(now)
                     .updatedAt(now)
                     .build());
-        } catch (DataIntegrityViolationException ex) {
-            return scopeRepository.findForUpdate(scope.projectId(), scope.managerId(), scope.mode())
-                    .orElseThrow(() -> new AdaptiveApiException(
-                            HttpStatus.CONFLICT.value(),
-                            "SCOPE_CONFLICT",
-                            "Concurrent scope initialization conflict; retry."));
-        }
     }
 
     static List<AdaptiveBatchProposalSampleEntity> toSampleEntities(

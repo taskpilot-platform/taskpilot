@@ -114,9 +114,8 @@ public class AdaptiveProposalLifecycleService {
                     "evaluationAsOf, expectedVersion, and idempotencyKey are required.");
         }
 
+        AdaptiveBatchScopeEntity scope = lockScopeForProposal(proposalId);
         AdaptiveBatchProposalEntity proposal = lockProposalOr404(proposalId);
-        AdaptiveBatchScopeEntity scope = scopeRepository.findById(proposal.getScopeId())
-                .orElseThrow(() -> new AdaptiveApiException(HttpStatus.NOT_FOUND.value(), "SCOPE_NOT_FOUND", "Scope not found"));
 
         Instant evalAsOfUtc = request.evaluationAsOf().truncatedTo(ChronoUnit.MICROS);
         String trimmedKey = request.idempotencyKey().trim();
@@ -284,9 +283,8 @@ public class AdaptiveProposalLifecycleService {
                     "expectedVersion, idempotencyKey, and reason are required.");
         }
 
+        AdaptiveBatchScopeEntity scope = lockScopeForProposal(proposalId);
         AdaptiveBatchProposalEntity proposal = lockProposalOr404(proposalId);
-        AdaptiveBatchScopeEntity scope = scopeRepository.findById(proposal.getScopeId())
-                .orElseThrow(() -> new AdaptiveApiException(HttpStatus.NOT_FOUND.value(), "SCOPE_NOT_FOUND", "Scope not found"));
 
         String trimmedKey = request.idempotencyKey().trim();
         String trimmedReason = request.reason().trim();
@@ -343,15 +341,7 @@ public class AdaptiveProposalLifecycleService {
                     "expectedVersion, expectedScopeRevision, and idempotencyKey are required.");
         }
 
-        AdaptiveBatchProposalEntity peek = proposalRepository.findById(proposalId.trim())
-                .orElseThrow(() -> new AdaptiveApiException(
-                        HttpStatus.NOT_FOUND.value(),
-                        "PROPOSAL_NOT_FOUND",
-                        "Adaptive proposal not found: " + proposalId));
-
-        // Lock scope FIRST, then proposal (consistent lock order prevents deadlocks across activate/rollback/invalidate)
-        AdaptiveBatchScopeEntity scope = scopeRepository.findByIdForUpdate(peek.getScopeId())
-                .orElseThrow(() -> new AdaptiveApiException(HttpStatus.NOT_FOUND.value(), "SCOPE_NOT_FOUND", "Scope not found"));
+        AdaptiveBatchScopeEntity scope = lockScopeForProposal(proposalId);
         AdaptiveBatchProposalEntity proposal = lockProposalOr404(proposalId);
 
         String trimmedKey = request.idempotencyKey().trim();
@@ -586,6 +576,18 @@ public class AdaptiveProposalLifecycleService {
                     "ADAPTIVE_DISABLED",
                     "Adaptive batch learning is currently disabled.");
         }
+    }
+
+    private AdaptiveBatchScopeEntity lockScopeForProposal(String proposalId) {
+        if (proposalId == null || proposalId.isBlank()) {
+            throw new AdaptiveApiException(HttpStatus.BAD_REQUEST.value(), "INVALID_REQUEST", "proposalId is required");
+        }
+        String scopeId = proposalRepository.findScopeIdByProposalId(proposalId.trim())
+                .orElseThrow(() -> new AdaptiveApiException(HttpStatus.NOT_FOUND.value(), "PROPOSAL_NOT_FOUND",
+                        "Adaptive proposal not found: " + proposalId));
+        // Freeze/evaluate/approve/activate serialize in the same order as rollback.
+        return scopeRepository.findByIdForUpdate(scopeId)
+                .orElseThrow(() -> new AdaptiveApiException(HttpStatus.NOT_FOUND.value(), "SCOPE_NOT_FOUND", "Scope not found"));
     }
 
     private AdaptiveBatchProposalEntity lockProposalOr404(String proposalId) {
