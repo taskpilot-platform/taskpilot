@@ -16,7 +16,7 @@ Hai repo `taskpilot` và `taskpilot-frontend` cùng theo kế hoạch này. Đ�
 | P7 | Kết nối phòng họp, âm thanh, đóng phòng, ghi hình qua trình duyệt, lưu tệp và phát lại. | Hồi quy adapter, upload và playback. Nghiệm thu riêng với phòng LiveKit 4–6 người và tệp Drive được phép dùng để test. |
 | P8 | Lưu snapshot gợi ý, liên kết lựa chọn của quản lý với thao tác giao task, dựng dữ liệu từ kết quả duyệt và hiển thị báo cáo. | Trên PostgreSQL thật, chạy gợi ý → chọn người → nộp và duyệt task → xem mẫu đúng phạm vi. Kiểm tra mở lại task, idempotency và tách dữ liệu tổng hợp. |
 | P9 | Batch grid search, đánh giá và áp dụng trọng số Adaptive theo phạm vi; R2 đã triển khai và kiểm chứng local ngày16/12/2026. | So với trọng số mặc định trên temporal holdout. Kiểm tra approve tách activate, đổi phiên bản, khởi động lại, rollback, invalidation và cô lập phạm vi. |
-| P10 | Đối chiếu Analytics với lịch sử thật, kiểm thử chất lượng RAG, bổ sung quan sát hệ thống và đo tải chat/họp. | Kiểm tra số liệu Burndown/Velocity, đánh giá RAG có nhãn, đo tải tin nhắn và phòng họp đa điểm. |
+| P10 | P10.1 Analytics (Burndown/Velocity/Workload) đã triển khai và kiểm chứng local 20/12/2026; còn P10.2 (RAG ≥50 câu có nhãn) và P10.3 (observability/load STOMP 10/50/100). | P10.1: `V54`, 891/891 BE, 256/256 FE, 354/354 Chromium, live demo PG17 cross-check PASS. P10.2/P10.3 theo plan riêng. |
 | P11 | Hồi quy cả hai repo, dọn nợ còn lại và chuẩn bị bàn giao bản phát hành. | CI, hợp đồng API, tương thích migration, tài liệu cấu hình, bằng chứng nghiệm thu và kết quả chạy lại kịch bản chính. |
 
 ## P9 · Phương án R2 đã triển khai, kiểm chứng local ngày 16/12/2026

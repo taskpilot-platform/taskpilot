@@ -145,6 +145,8 @@ class EntityFlywaySchemaParityAuditTest {
                 "Migration V52__p8_adaptive_snapshots_decisions_outcomes.sql must exist in db/reconciled");
         assertTrue(sqlFiles.stream().anyMatch(p -> p.getFileName().toString().equals("V53__p9_adaptive_batch_learning.sql")),
                 "Migration V53__p9_adaptive_batch_learning.sql must exist in db/reconciled");
+        assertTrue(sqlFiles.stream().anyMatch(p -> p.getFileName().toString().equals("V54__project_analytics_history.sql")),
+                "Migration V54__project_analytics_history.sql must exist in db/reconciled");
     }
 
     @Test

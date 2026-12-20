@@ -117,7 +117,9 @@ class P9AdaptiveMigrationIntegrationTest {
 
         // 2. Upgrade V52 -> V53
         Flyway v53Flyway = MigrationDatabaseConfiguration.configure(
-                Flyway.configure().dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword()))
+                Flyway.configure()
+                        .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
+                        .target("53"))
                 .load();
         assertThat(v53Flyway.migrate().migrationsExecuted).isEqualTo(1);
         assertThat(v53Flyway.validateWithResult().validationSuccessful).isTrue();

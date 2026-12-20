@@ -1,0 +1,407 @@
+#!/usr/bin/env python3
+"""
+Strictly guarded local demo/test seeder for TaskPilot P10.1 Project Analytics.
+
+DEMO/TEST FIXTURE ONLY — never used to backfill production history.
+Safety guarantees (fail-closed):
+- Requires ANALYTICS_DEMO_PROFILE=analytics-demo
+- Requires ANALYTICS_DEMO_BACKEND_URL to be http://127.0.0.1:<port> or http://localhost:<port>
+- Requires ANALYTICS_DEMO_DB_URL host to be loopback AND DB name starting with
+  'taskpilot_uat' or 'taskpilot_analytics_demo'
+- Never reads .env or touches shared/production hosts
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+ALLOWED_HOSTS = {"127.0.0.1", "localhost"}
+ALLOWED_DB_SCHEMES = {"postgresql", "postgres"}
+ALLOWED_DB_NAME_RE = re.compile(r"^(taskpilot_uat|taskpilot_analytics_demo)[a-zA-Z0-9_]*$")
+DEMO_PROJECT_NAME = "Analytics Demo Project"
+PROJECT_TZ = "Asia/Ho_Chi_Minh"
+DEMO_PASSWORD = os.environ.get("ANALYTICS_DEMO_PASSWORD", "LocalDemoOnly!2026")
+
+
+def fail(msg: str) -> None:
+    print(f"[analytics-demo-seed] BLOCKED: {msg}", file=sys.stderr)
+    sys.exit(2)
+
+
+def validate_guards() -> tuple[str, str, str, str]:
+    if os.environ.get("ANALYTICS_DEMO_PROFILE", "").strip() != "analytics-demo":
+        fail("ANALYTICS_DEMO_PROFILE must be exactly 'analytics-demo'.")
+
+    backend_url = os.environ.get("ANALYTICS_DEMO_BACKEND_URL", "").strip().rstrip("/")
+    parsed_be = urllib.parse.urlparse(backend_url)
+    if (
+        parsed_be.scheme != "http"
+        or parsed_be.hostname not in ALLOWED_HOSTS
+        or parsed_be.query
+        or parsed_be.fragment
+        or parsed_be.username
+        or parsed_be.password
+    ):
+        fail(f"ANALYTICS_DEMO_BACKEND_URL must be plain http loopback without query/userinfo, got: {backend_url}")
+
+    db_url = os.environ.get("ANALYTICS_DEMO_DB_URL", "").strip()
+    parsed_db = urllib.parse.urlparse(db_url)
+    db_name = parsed_db.path.lstrip("/")
+    if parsed_db.scheme not in ALLOWED_DB_SCHEMES:
+        fail(f"ANALYTICS_DEMO_DB_URL scheme must be postgresql/postgres, got: {parsed_db.scheme}")
+    if parsed_db.query or parsed_db.fragment:
+        fail("ANALYTICS_DEMO_DB_URL must not contain query parameters or fragments (prevents libpq host/dbname override).")
+    if parsed_db.hostname not in ALLOWED_HOSTS:
+        fail(f"ANALYTICS_DEMO_DB_URL must be loopback, got: {parsed_db.hostname}")
+    if not ALLOWED_DB_NAME_RE.fullmatch(db_name):
+        fail(f"Database name must match {ALLOWED_DB_NAME_RE.pattern}, got: {db_name}")
+
+    db_user = parsed_db.username or "uat"
+    return backend_url, db_url, db_user, db_name
+
+
+def q(val: str) -> str:
+    return "'" + val.replace("'", "''") + "'"
+
+
+class LocalSql:
+    def __init__(self, db_url: str, db_user: str, db_name: str) -> None:
+        self.db_url = db_url
+        self.db_user = db_user
+        self.db_name = db_name
+        self.container = os.environ.get("ANALYTICS_DEMO_PG_CONTAINER", "").strip()
+        self.psql = shutil.which("psql")
+
+    def exec(self, sql: str) -> str:
+        if self.container:
+            cmd = [
+                "docker", "exec", "-i", self.container,
+                "psql", "-U", self.db_user, "-d", self.db_name,
+                "-v", "ON_ERROR_STOP=1", "-t", "-A",
+            ]
+        elif self.psql:
+            cmd = [self.psql, self.db_url, "-v", "ON_ERROR_STOP=1", "-t", "-A"]
+        else:
+            fail("Neither ANALYTICS_DEMO_PG_CONTAINER nor psql binary is available.")
+        res = subprocess.run(cmd, input=sql, text=True, capture_output=True)
+        if res.returncode != 0:
+            fail(f"SQL failed: {res.stderr.strip()}")
+        return res.stdout.strip()
+
+
+def http_json(method: str, url: str, payload: dict | None = None, token: str | None = None) -> tuple[int, dict]:
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        body = err.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"{method} {url} -> {err.code}: {body}") from err
+
+
+def register_or_login(backend_url: str, sql: LocalSql, email: str, full_name: str) -> tuple[int, str]:
+    existing_id = sql.exec(f"SELECT id FROM public.users WHERE lower(email) = lower({q(email)}) LIMIT 1;")
+    if not existing_id:
+        http_json("POST", f"{backend_url}/api/v1/auth/register", {
+            "email": email,
+            "password": DEMO_PASSWORD,
+            "fullName": full_name,
+        })
+        sql.exec(
+            f"UPDATE public.users SET email_verified = true, account_state = 'ACTIVE', status = 'AVAILABLE' "
+            f"WHERE lower(email) = lower({q(email)});"
+        )
+        existing_id = sql.exec(f"SELECT id FROM public.users WHERE lower(email) = lower({q(email)}) LIMIT 1;")
+    _, login_body = http_json("POST", f"{backend_url}/api/v1/auth/login", {
+        "email": email,
+        "password": DEMO_PASSWORD,
+    })
+    return int(existing_id), login_body["data"]["token"]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Seed guarded local Analytics demo project")
+    parser.add_argument("--manifest", required=True, help="Output JSON manifest path")
+    parser.add_argument("--reset", action="store_true", help="Remove existing Analytics Demo Project before seeding")
+    args = parser.parse_args()
+
+    backend_url, db_url, db_user, db_name = validate_guards()
+    sql = LocalSql(db_url, db_user, db_name)
+
+    pm_id, pm_token = register_or_login(backend_url, sql, "analytics-pm@demo.local", "Minh PM")
+    an_id, _ = register_or_login(backend_url, sql, "analytics-an@demo.local", "An Nguyen")
+    minh_id, _ = register_or_login(backend_url, sql, "analytics-minh@demo.local", "Minh Tran")
+    linh_id, _ = register_or_login(backend_url, sql, "analytics-linh@demo.local", "Linh Pham")
+
+    if args.reset:
+        existing_pids = sql.exec(
+            f"SELECT id FROM public.projects WHERE name = {q(DEMO_PROJECT_NAME)};"
+        )
+        for line in existing_pids.splitlines():
+            pid_str = line.strip()
+            if pid_str.isdigit():
+                http_json("DELETE", f"{backend_url}/api/v1/projects/{pid_str}", {
+                    "confirmationText": f"DELETE {pid_str}",
+                    "requestId": str(uuid.uuid4()),
+                }, pm_token)
+
+    # Create demo project via real HTTP
+    _, proj_res = http_json("POST", f"{backend_url}/api/v1/projects", {
+        "name": DEMO_PROJECT_NAME,
+        "description": "DEMO/TEST FIXTURE for P10.1 Analytics (Burndown, Velocity, Workload). Not production history.",
+        "heuristicMode": "BALANCED",
+        "timezoneId": PROJECT_TZ,
+    }, pm_token)
+    project_id = int(proj_res["data"]["id"])
+
+    sql.exec(f"UPDATE public.projects SET workflow_mode = 'SCRUM' WHERE id = {project_id};")
+    for uid in (an_id, minh_id, linh_id):
+        sql.exec(
+            f"INSERT INTO public.project_members (project_id, user_id, role, joined_at) "
+            f"VALUES ({project_id}, {uid}, 'MEMBER', NOW()) ON CONFLICT DO NOTHING;"
+        )
+
+    zone = ZoneInfo(PROJECT_TZ)
+    today = datetime.now(zone).date()
+    start_active = today - timedelta(days=7)
+    epoch_day = today - timedelta(days=5)  # Days 0..1 intentionally lack history -> PARTIAL!
+    epoch_instant = datetime(epoch_day.year, epoch_day.month, epoch_day.day, 0, 0, 0, tzinfo=zone).astimezone(timezone.utc)
+
+    # Set epoch strictly for this isolated local demo DB so PARTIAL coverage is immediately visible.
+    sql.exec(
+        f"INSERT INTO public.project_analytics_history_epoch (id, started_at) VALUES (1, {q(epoch_instant.isoformat())}) "
+        f"ON CONFLICT (id) DO UPDATE SET started_at = EXCLUDED.started_at;"
+    )
+
+    def create_sprint(name: str, s_start: str, s_end: str, status: str, closed_at: str | None = None) -> int:
+        closed_sql = q(closed_at) if closed_at else "NULL"
+        by_sql = str(pm_id) if closed_at else "NULL"
+        out = sql.exec(
+            f"INSERT INTO public.sprints (project_id, name, goal, status, start_date, end_date, completed_at, completed_by_user_id, version) "
+            f"VALUES ({project_id}, {q(name)}, 'Demo fixture sprint', {q(status)}, {q(s_start)}, {q(s_end)}, {closed_sql}, {by_sql}, 1) "
+            f"RETURNING id;"
+        )
+        return int(out.splitlines()[0])
+
+    s1_end = today - timedelta(days=36)
+    s2_end = today - timedelta(days=22)
+    s3_end = today - timedelta(days=8)
+
+    s1_id = create_sprint(
+        "Sprint 1 (Legacy Pre-Snapshot)",
+        (s1_end - timedelta(days=13)).isoformat(),
+        s1_end.isoformat(),
+        "COMPLETED",
+        datetime(s1_end.year, s1_end.month, s1_end.day, 17, 0, tzinfo=zone).astimezone(timezone.utc).isoformat(),
+    )
+    s2_id = create_sprint(
+        "Sprint 2 (Alpha Delivery)",
+        (s2_end - timedelta(days=13)).isoformat(),
+        s2_end.isoformat(),
+        "COMPLETED",
+        datetime(s2_end.year, s2_end.month, s2_end.day, 17, 0, tzinfo=zone).astimezone(timezone.utc).isoformat(),
+    )
+    s3_id = create_sprint(
+        "Sprint 3 (Beta Delivery)",
+        (s3_end - timedelta(days=13)).isoformat(),
+        s3_end.isoformat(),
+        "COMPLETED",
+        datetime(s3_end.year, s3_end.month, s3_end.day, 17, 0, tzinfo=zone).astimezone(timezone.utc).isoformat(),
+    )
+    s4_id = create_sprint(
+        "Sprint 4 (Current Demo)",
+        start_active.isoformat(),
+        today.isoformat(),
+        "ACTIVE",
+        None,
+    )
+
+    # Immutable closure snapshots for Sprint 2 & Sprint 3 (Sprint 1 intentionally MISSING_SNAPSHOT)
+    s2_payload = json.dumps([
+        {"taskId": 9001, "status": "DONE", "completionEvidenceStatus": "INDEPENDENT_ACCEPTED", "closureAction": "RETAINED_DONE"},
+        {"taskId": 9002, "status": "DONE", "completionEvidenceStatus": "INDEPENDENT_ACCEPTED", "closureAction": "RETAINED_DONE"},
+        {"taskId": 9003, "status": "DONE", "completionEvidenceStatus": "INDEPENDENT_ACCEPTED", "closureAction": "RETAINED_DONE"},
+        {"taskId": 9004, "status": "DONE", "completionEvidenceStatus": "LEGACY_UNVERIFIED", "closureAction": "RETAINED_DONE"},
+        {"taskId": 9005, "status": "DONE", "completionEvidenceStatus": "SELF_ATTESTED", "closureAction": "RETAINED_DONE"},
+        {"taskId": 9006, "status": "REVIEW", "completionEvidenceStatus": None, "closureAction": "CARRIED_OVER"},
+    ])
+    s2_closed = datetime(s2_end.year, s2_end.month, s2_end.day, 17, 0, tzinfo=zone).astimezone(timezone.utc).isoformat()
+    sql.exec(
+        f"INSERT INTO public.sprint_closure_snapshots "
+        f"(sprint_id, project_id, sprint_name, sprint_version_at_close, carryover_destination, total_tasks_at_close, "
+        f"done_tasks_retained, carried_over_total, carried_over_todo, carried_over_in_progress, carried_over_review, "
+        f"snapshot_payload_json, closed_by_user_id, closed_at, request_id) "
+        f"VALUES ({s2_id}, {project_id}, 'Sprint 2 (Alpha Delivery)', 1, 'BACKLOG', 6, 5, 1, 0, 0, 1, "
+        f"{q(s2_payload)}, {pm_id}, {q(s2_closed)}, {q(str(uuid.uuid4()))});"
+    )
+
+    s3_payload = json.dumps([
+        {"taskId": 9011, "status": "DONE", "completionEvidenceStatus": "INDEPENDENT_ACCEPTED", "closureAction": "RETAINED_DONE"},
+        {"taskId": 9012, "status": "DONE", "completionEvidenceStatus": "INDEPENDENT_ACCEPTED", "closureAction": "RETAINED_DONE"},
+        {"taskId": 9013, "status": "DONE", "completionEvidenceStatus": "INDEPENDENT_ACCEPTED", "closureAction": "RETAINED_DONE"},
+        {"taskId": 9014, "status": "DONE", "completionEvidenceStatus": "INDEPENDENT_ACCEPTED", "closureAction": "RETAINED_DONE"},
+        {"taskId": 9015, "status": "DONE", "completionEvidenceStatus": "LEGACY_UNVERIFIED", "closureAction": "RETAINED_DONE"},
+        {"taskId": 9016, "status": "TODO", "completionEvidenceStatus": None, "closureAction": "CARRIED_OVER"},
+        {"taskId": 9017, "status": "IN_PROGRESS", "completionEvidenceStatus": None, "closureAction": "CARRIED_OVER"},
+    ])
+    s3_closed = datetime(s3_end.year, s3_end.month, s3_end.day, 17, 0, tzinfo=zone).astimezone(timezone.utc).isoformat()
+    s3_corr_at = (datetime(s3_end.year, s3_end.month, s3_end.day, 17, 0, tzinfo=zone) + timedelta(days=1)).astimezone(timezone.utc).isoformat()
+    sql.exec(
+        f"INSERT INTO public.sprint_closure_snapshots "
+        f"(sprint_id, project_id, sprint_name, sprint_version_at_close, carryover_destination, total_tasks_at_close, "
+        f"done_tasks_retained, carried_over_total, carried_over_todo, carried_over_in_progress, carried_over_review, "
+        f"snapshot_payload_json, closed_by_user_id, closed_at, request_id) "
+        f"VALUES ({s3_id}, {project_id}, 'Sprint 3 (Beta Delivery)', 1, 'SPRINT', 7, 5, 2, 1, 1, 0, "
+        f"{q(s3_payload)}, {pm_id}, {q(s3_closed)}, {q(str(uuid.uuid4()))});"
+    )
+    sql.exec(
+        f"INSERT INTO public.sprint_closure_corrections "
+        f"(project_id, sprint_id, task_id, correction_type, reason, actor_user_id, occurred_at) "
+        f"VALUES ({project_id}, {s3_id}, 9011, 'AUDITED_CORRECTION', 'Demo QA regression after sprint closure', {pm_id}, {q(s3_corr_at)});"
+    )
+
+    # Current active tasks for distinct member workload + unassigned tasks
+    now_utc = datetime.now(timezone.utc)
+    overdue_due = (now_utc - timedelta(days=2)).isoformat()
+    future_due = (now_utc + timedelta(days=5)).isoformat()
+
+    def create_task(title: str, status: str, assignee: int | None, due: str | None, evidence: str | None) -> int:
+        a_sql = str(assignee) if assignee is not None else "NULL"
+        d_sql = q(due) if due else "NULL"
+        e_sql = q(evidence) if evidence else "NULL"
+        out = sql.exec(
+            f"INSERT INTO public.tasks (project_id, sprint_id, title, status, assignee_id, reporter_id, due_date, completion_evidence_status, priority, difficulty_level, version) "
+            f"VALUES ({project_id}, {s4_id}, {q(title)}, {q(status)}, {a_sql}, {pm_id}, {d_sql}, {e_sql}, 'MEDIUM', 2, 1) "
+            f"RETURNING id;"
+        )
+        return int(out.splitlines()[0])
+
+    t1 = create_task("[DEMO] Payment webhook retry", "DONE", an_id, future_due, "INDEPENDENT_ACCEPTED")
+    t2 = create_task("[DEMO] Auth audit export", "DONE", an_id, future_due, "INDEPENDENT_ACCEPTED")
+    t3 = create_task("[DEMO] Legacy invoice import", "DONE", linh_id, future_due, "LEGACY_UNVERIFIED")
+    t4 = create_task("[DEMO] Mobile toast layout", "DONE", minh_id, future_due, "SELF_ATTESTED")
+    t5 = create_task("[DEMO] Sprint chart tooltip", "REVIEW", an_id, overdue_due, None)
+    t6 = create_task("[DEMO] Query index tuning", "IN_PROGRESS", an_id, overdue_due, None)
+    t7 = create_task("[DEMO] RBAC regression check", "IN_PROGRESS", an_id, future_due, None)
+    t8 = create_task("[DEMO] Alert rule draft", "TODO", an_id, future_due, None)
+    t9 = create_task("[DEMO] Search ranking tweak", "IN_PROGRESS", minh_id, future_due, None)
+    t10 = create_task("[DEMO] Docs changelog update", "TODO", minh_id, future_due, None)
+    t11 = create_task("[DEMO] Cleanup job schedule", "REVIEW", linh_id, overdue_due, None)
+    create_task("[DEMO] Unassigned API rate limit", "TODO", None, overdue_due, None)
+    create_task("[DEMO] Unassigned accessibility pass", "TODO", None, future_due, None)
+
+    # Demo historical timeline strictly labeled for Sprint 4 (days 2..7; days 0..1 precede epoch -> null)
+    def day_at(offset_from_active_start: int, hour: int) -> str:
+        d = start_active + timedelta(days=offset_from_active_start)
+        return datetime(d.year, d.month, d.day, hour, 0, tzinfo=zone).astimezone(timezone.utc).isoformat()
+
+    def hist(task_id: int, version: int, sprint_id: int | None, status: str, evidence: str | None, deleted: bool, at: str) -> None:
+        s_sql = str(sprint_id) if sprint_id is not None else "NULL"
+        e_sql = q(evidence) if evidence else "NULL"
+        del_sql = "true" if deleted else "false"
+        sql.exec(
+            f"INSERT INTO public.task_analytics_history "
+            f"(project_id, task_id, task_version, sprint_id, status, evidence_status, deleted, event_kind, occurred_at) "
+            f"VALUES ({project_id}, {task_id}, {version}, {s_sql}, {q(status)}, {e_sql}, {del_sql}, 'WRITE', {q(at)});"
+        )
+
+    # Day 2: Baseline start (5 in scope: t1, t2, t3, t4, t5; t3 legacy DONE, t4 self-attested DONE)
+    hist(t1, 0, s4_id, "TODO", None, False, day_at(2, 9))
+    hist(t2, 0, s4_id, "IN_PROGRESS", None, False, day_at(2, 9))
+    hist(t3, 0, s4_id, "DONE", "LEGACY_UNVERIFIED", False, day_at(2, 9))
+    hist(t4, 0, s4_id, "DONE", "SELF_ATTESTED", False, day_at(2, 9))
+    hist(t5, 0, s4_id, "TODO", None, False, day_at(2, 9))
+
+    # Day 3: t1 accepted DONE; t6 added (scope +1 -> 6)
+    hist(t1, 1, s4_id, "DONE", "INDEPENDENT_ACCEPTED", False, day_at(3, 14))
+    hist(t6, 0, s4_id, "IN_PROGRESS", None, False, day_at(3, 15))
+
+    # Day 4: t2 accepted DONE; t7 added and soft-deleted same sprint day 5 (scope -> 7)
+    hist(t2, 1, s4_id, "DONE", "INDEPENDENT_ACCEPTED", False, day_at(4, 11))
+    hist(t7, 0, s4_id, "TODO", None, False, day_at(4, 16))
+
+    # Day 5: t1 REOPENED temporarily (accepted 2 -> 1); t7 removed/deleted (scope 7 -> 6)
+    hist(t1, 2, s4_id, "IN_PROGRESS", None, False, day_at(5, 10))
+    hist(t7, 1, s4_id, "TODO", None, True, day_at(5, 15))
+
+    # Day 6: t1 re-accepted DONE (accepted -> 2); t5 -> REVIEW
+    hist(t1, 3, s4_id, "DONE", "INDEPENDENT_ACCEPTED", False, day_at(6, 13))
+    hist(t5, 1, s4_id, "REVIEW", None, False, day_at(6, 16))
+
+    # Day 7 (today): t8 added (scope -> 7, remaining -> 5, accepted -> 2, legacy -> 1, self -> 1)
+    hist(t8, 0, s4_id, "TODO", None, False, day_at(7, 9))
+
+    # Live HTTP cross-check against backend Analytics APIs
+    _, bd = http_json("GET", f"{backend_url}/api/v1/projects/{project_id}/analytics/burndown?sprintId={s4_id}&zone={PROJECT_TZ}", token=pm_token)
+    _, vel = http_json("GET", f"{backend_url}/api/v1/projects/{project_id}/analytics/velocity?limit=12&zone={PROJECT_TZ}", token=pm_token)
+    _, wl = http_json("GET", f"{backend_url}/api/v1/projects/{project_id}/analytics/workload", token=pm_token)
+
+    bd_data = bd["data"]
+    vel_data = vel["data"]
+    wl_data = wl["data"]
+
+    assert bd_data["coverage"]["status"] == "PARTIAL", bd_data
+    assert bd_data["days"][0]["scopeTasks"] is None and bd_data["days"][1]["scopeTasks"] is None, bd_data
+    last_day = bd_data["days"][-1]
+    assert (last_day["scopeTasks"], last_day["acceptedDoneTasks"], last_day["legacyDoneTasks"], last_day["selfAttestedDoneTasks"], last_day["remainingTasks"]) == (7, 2, 1, 1, 5), last_day
+    assert vel_data["coverage"]["status"] == "PARTIAL", vel_data
+    assert len(vel_data["sprints"]) == 3, vel_data
+    assert vel_data["sprints"][0]["coverageStatus"] == "MISSING_SNAPSHOT", vel_data
+    assert vel_data["sprints"][1]["acceptedDoneTasks"] == 3 and vel_data["sprints"][1]["legacyDoneTasks"] == 1 and vel_data["sprints"][1]["selfAttestedDoneTasks"] == 1, vel_data
+    assert vel_data["sprints"][2]["acceptedDoneTasks"] == 4 and len(vel_data["sprints"][2]["corrections"]) == 1, vel_data
+    assert wl_data["unassignedOpenTasks"] == 2 and wl_data["unassignedOverdueTasks"] == 1, wl_data
+
+    manifest = {
+        "kind": "DEMO_TEST_FIXTURE_NOT_PRODUCTION_HISTORY",
+        "generatedAtUtc": datetime.now(timezone.utc).isoformat(),
+        "backendUrl": backend_url,
+        "databaseName": db_name,
+        "projectId": project_id,
+        "projectName": DEMO_PROJECT_NAME,
+        "timezone": PROJECT_TZ,
+        "credentials": {
+            "managerEmail": "analytics-pm@demo.local",
+            "passwordEnv": "ANALYTICS_DEMO_PASSWORD (local demo only)",
+        },
+        "sprints": {
+            "legacyClosed": s1_id,
+            "alphaClosed": s2_id,
+            "betaClosed": s3_id,
+            "activeDemo": s4_id,
+        },
+        "epochStartedAt": epoch_instant.isoformat(),
+        "verifiedApiSummary": {
+            "burndownCoverage": bd_data["coverage"]["status"],
+            "burndownDays": bd_data["days"],
+            "velocityCoverage": vel_data["coverage"]["status"],
+            "velocitySprints": len(vel_data["sprints"]),
+            "workloadMembers": wl_data["members"],
+            "unassignedOpenTasks": wl_data["unassignedOpenTasks"],
+            "unassignedOverdueTasks": wl_data["unassignedOverdueTasks"],
+        },
+    }
+    out_path = Path(args.manifest)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    print(f"[analytics-demo-seed] OK projectId={project_id} manifest={out_path}")
+
+
+if __name__ == "__main__":
+    main()
