@@ -1,5 +1,9 @@
 package com.taskpilot.app.migration;
 
+import com.taskpilot.ai.adaptive.persistence.AdaptiveBatchAuditEventEntity;
+import com.taskpilot.ai.adaptive.persistence.AdaptiveBatchProposalEntity;
+import com.taskpilot.ai.adaptive.persistence.AdaptiveBatchProposalSampleEntity;
+import com.taskpilot.ai.adaptive.persistence.AdaptiveBatchScopeEntity;
 import com.taskpilot.ai.entity.*;
 import com.taskpilot.ai.rag.entity.DocumentEntity;
 import com.taskpilot.infrastructure.config.security.oauth2.OAuth2AuthorizationRequestEntity;
@@ -45,6 +49,10 @@ class EntityFlywaySchemaParityAuditTest {
             AiChatMemoryEntity.class,
             AiChatRequestEntity.class,
             AiLogEntity.class,
+            AdaptiveBatchAuditEventEntity.class,
+            AdaptiveBatchProposalEntity.class,
+            AdaptiveBatchProposalSampleEntity.class,
+            AdaptiveBatchScopeEntity.class,
             AdaptiveOutcomeInvalidationEntity.class,
             AdaptiveReviewedOutcomeEntity.class,
             ChatMessageEntity.class,
@@ -135,6 +143,8 @@ class EntityFlywaySchemaParityAuditTest {
                 "Migration V46__p2_account_lifecycle_credentials_invitations.sql must exist in db/reconciled");
         assertTrue(sqlFiles.stream().anyMatch(p -> p.getFileName().toString().equals("V52__p8_adaptive_snapshots_decisions_outcomes.sql")),
                 "Migration V52__p8_adaptive_snapshots_decisions_outcomes.sql must exist in db/reconciled");
+        assertTrue(sqlFiles.stream().anyMatch(p -> p.getFileName().toString().equals("V53__p9_adaptive_batch_learning.sql")),
+                "Migration V53__p9_adaptive_batch_learning.sql must exist in db/reconciled");
     }
 
     @Test

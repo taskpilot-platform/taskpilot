@@ -28,6 +28,36 @@ public class ProjectAiPurgeAdapter implements ProjectAiPurgePort {
     public Map<String, Integer> purgeProjectAiData(long projectId) {
         Map<String, Integer> counts = new LinkedHashMap<>();
 
+        // Clear P9 active scope pointers first, then purge P9 tables in FK-safe order
+        executeDelete("""
+                UPDATE public.adaptive_batch_scopes
+                SET active_proposal_id = NULL
+                WHERE project_id = :projectId
+                """, projectId);
+
+        counts.put("adaptive_batch_audit_events", executeDelete("""
+                DELETE FROM public.adaptive_batch_audit_events
+                WHERE project_id = :projectId
+                   OR scope_id IN (SELECT scope_id FROM public.adaptive_batch_scopes WHERE project_id = :projectId)
+                """, projectId));
+
+        counts.put("adaptive_batch_proposal_samples", executeDelete("""
+                DELETE FROM public.adaptive_batch_proposal_samples
+                WHERE project_id = :projectId
+                   OR proposal_id IN (SELECT proposal_id FROM public.adaptive_batch_proposals WHERE project_id = :projectId)
+                """, projectId));
+
+        counts.put("adaptive_batch_proposals", executeDelete("""
+                DELETE FROM public.adaptive_batch_proposals
+                WHERE project_id = :projectId
+                   OR scope_id IN (SELECT scope_id FROM public.adaptive_batch_scopes WHERE project_id = :projectId)
+                """, projectId));
+
+        counts.put("adaptive_batch_scopes", executeDelete("""
+                DELETE FROM public.adaptive_batch_scopes
+                WHERE project_id = :projectId
+                """, projectId));
+
         counts.put("adaptive_outcome_invalidations", executeDelete("""
                 DELETE FROM public.adaptive_outcome_invalidations
                 WHERE project_id = :projectId

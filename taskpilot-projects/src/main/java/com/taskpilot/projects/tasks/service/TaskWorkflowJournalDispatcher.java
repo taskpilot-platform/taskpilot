@@ -93,7 +93,8 @@ public class TaskWorkflowJournalDispatcher implements TaskEvaluationJournalState
         }
         return invalidationRepository.findByEvaluationIdIn(evaluationIds).stream()
                 .collect(Collectors.toMap(TaskEvaluationInvalidationEntity::getEvaluationId,
-                        TaskEvaluationInvalidationEntity::getReason));
+                        TaskEvaluationInvalidationEntity::getReason,
+                        (a, b) -> a));
     }
 
     public void scheduleAfterCommit(List<Long> journalIds) {
