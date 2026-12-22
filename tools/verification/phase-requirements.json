@@ -1492,6 +1492,46 @@
           "fullLiveHttpUat_improvementAndNoImprovement_distractors_immutability_sameStateCompare_rollback_reopen"
         ]
       }
+    },
+    "P10": {
+      "required": {
+        "com.taskpilot.projects.analytics.TaskAnalyticsHistoryListenerTest": [
+          "recordsCreationStatusScopeAndDeletionButSkipsUnchangedWrites",
+          "loadedUnchangedTaskDoesNotInventAnEventAndMetadataUpdatesDoNotChangeCounts"
+        ],
+        "com.taskpilot.projects.analytics.ProjectAnalyticsServiceTest": [
+          "reconstructsAcceptanceReopenAndDeletionWithoutUsingCurrentTaskStatus",
+          "returnsNullBeforeCollectionAndKeepsLegacyAndSelfAttestedSeparate",
+          "authorizationRunsBeforeAnyAnalyticsReadAndScopeCannotCrossProjects",
+          "rejectsUnboundedReversedAndFutureRangesAndVelocityLimits",
+          "scopeMovesAndZoneBoundariesAreCountedAtTheActualInstant",
+          "handlesVelocitySnapshotsCorrectionsMissingSnapshotsAndEmptyProject",
+          "dstSpringForwardBoundaryUsesExactLocalMidnight",
+          "rejectsLimitZeroAndReturnsNoHistoryWhenAllDaysPrecedeCollection",
+          "defaultsOldSprintWithoutStartDateAndClampsOverNinetyDaysWithoutExplicitRange",
+          "midDayCollectionStartMarksCoveragePartial",
+          "rejectsMalformedOrUnsupportedClosureSnapshotElementsWithoutZeroCounts"
+        ],
+        "com.taskpilot.app.analytics.AnalyticsHistoryIntegrationTest": [
+          "upgradeV53ToV54CreatesTruthfulMigrationTimeBaselineAndEnforcesRls",
+          "springInjectedListenerCapturesFullLifecycleSkipsMetadataAndRollsBackCleanly",
+          "sprintDeleteUnassignCarryoverAndProjectPurgeCascadeAreRecordedAccurately"
+        ],
+        "com.taskpilot.app.analytics.ProjectAnalyticsControllerIntegrationTest": [
+          "enforcesAuthMembershipRevocationForeignSprintAndQueryBounds",
+          "returnsExactBurndownVelocityWorkloadAndExecutesBoundedSqlCountFor90Days"
+        ],
+        "com.taskpilot.app.migration.EntityFlywaySchemaParityAuditTest": [
+          "testFlywayMigrationsExistAndOrdered",
+          "testAllEntityColumnsExistInFlywayMigrations"
+        ],
+        "com.taskpilot.app.migration.ReconciledFlywayIntegrationTest": [
+          "acceptedV42UpgradesThroughV43ToLatestWithoutChangingChecksumsOrExistingData",
+          "normalForwardMigrationDoesNotRequireChangingJavaRecoveryPolicy",
+          "unqualifiedForwardObjectsCannotPassCompleteValidation",
+          "metadataObjectsAreRejectedEvenBeforeHistoryExists"
+        ]
+      }
     }
   }
 }

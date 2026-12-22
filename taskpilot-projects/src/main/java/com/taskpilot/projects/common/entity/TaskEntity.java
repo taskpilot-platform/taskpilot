@@ -28,6 +28,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 @Entity
+@jakarta.persistence.EntityListeners(com.taskpilot.projects.analytics.history.TaskAnalyticsHistoryListener.class)
 @Table(name = "tasks")
 @Getter
 @Setter
@@ -35,6 +36,9 @@ import lombok.Setter;
 @AllArgsConstructor
 @Builder
 public class TaskEntity {
+
+    @jakarta.persistence.Transient
+    private String analyticsObservedState;
 
     @Id
     @GeneratedValue(strategy = GenerationType.SEQUENCE, generator = "tasks_id_seq_gen")

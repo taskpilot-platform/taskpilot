@@ -198,7 +198,14 @@ public class SprintService {
             throw new BusinessException(HttpStatus.CONFLICT.value(), "Only planning sprint can be deleted");
         }
 
-        taskRepository.clearSprintId(sprintId, txNow());
+        // Entity writes preserve the same-transaction Analytics scope history.
+        List<TaskEntity> sprintTasks = taskRepository.findActiveBySprintIdOrderByIdAscForUpdate(sprintId);
+        Instant unassignedAt = txNow();
+        for (TaskEntity task : sprintTasks) {
+            task.setSprintId(null);
+            task.markMutated(unassignedAt);
+        }
+        taskRepository.saveAllAndFlush(sprintTasks);
         sprintRepository.delete(sprint);
         sprintRepository.flush();
     }
