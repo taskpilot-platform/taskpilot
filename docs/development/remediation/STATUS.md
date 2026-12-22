@@ -1,6 +1,19 @@
 # Trạng thái bàn giao remediation
 
-## Cập nhật hiện tại — 22/12/2026, sửa xong 4 phát hiện P2 (F1–F4) trên BE #69 / FE #29
+## Cập nhật hiện tại — 22/12/2026 (vòng 2), xử lý dứt điểm 2 lỗi P2 còn sót trên BE #69 / FE #29
+
+Hai lỗi P2 còn sót từ `docs/superpowers/reviews/2026-12-22-p10-analytics-fix-review.md` đã được tái hiện RED, sửa tối thiểu và kiểm chứng GREEN (F2 và F4 đã được review lần hai xác nhận sửa đúng):
+
+- **F1 vòng 2 (FE `ProjectWorkspacePage.tsx`):** Bổ sung `projectRouteEpochRef` (chỉ route `useEffect([currentProjectId])` sở hữu `activeProjectIdRef` và `projectRouteEpochRef`); `loadData(pid)` và `loadTabData(pid, tab, isCurrent?)` từ chối ngay tại entry nếu `activeProjectIdRef.current !== pid` trước mọi reset/state write/tăng epoch/gọi API; dùng `captureProjectSession()` chặn continuation sau `await` (success/error/finally) ở `onSubmitCreate`, `onSubmitSprint`, `onSubmitEditSprint`, `handleSprintAction`, `openTaskDetail`, `notifyAndRefreshMissingTaskVersion`, `onUpdateTask`, `handleDeleteTask`, `onCreateSubtask`, `handleDrop`, `handleDropToSprint`, `openMemberDetail`, `onWorkflowChanged`; bọc `openTaskDetailOnRoute` bằng `useEffectEvent` để giữ ESLint strict sạch. Regression mới trong `e2e/19-project-analytics.spec.ts` kiểm chứng cả `create-task` `late-success` và `late-failure` (tái hiện RED trên bản cũ, PASS sau sửa kèm assert không có toast nào xuất hiện).
+- **F3 vòng 2 (BE `tools/uat/analytics/seed.py`):** Bắt buộc `fixtureMarker` dạng UUID hợp lệ trong `--manifest` (manifest cũ thiếu marker fail closed `exit 2`); chứng minh HTTP↔SQL cùng DB **trước** mọi SQL account activation và mọi lệnh xóa `--reset` (probe project tạm tự xóa trong `finally` khi PM đăng nhập được, hoặc token delta `EMAIL_VERIFY` / registration delta khi PM chưa xác thực/chưa tồn tại); kiểm tra exact `name`/`description`/`fixtureMarker`/`isManager` trên **cả** HTTP lẫn SQL trước khi xóa.
+- **Kiểm chứng mới (vòng 2, final bytes):**
+  - BE seeder unit (`tools/uat/analytics/test_seed.py`): **6/6 PASS**.
+  - Live PG17 vòng 2 (`D:/HK6-UIT/DA1/scratch/p10-fix2-live-verify/live-f3-round2.json`): **PASS** — kịch bản 2 DB lệch target (`HTTP -> DB A` PM đã xác thực + project riêng, `SQL -> DB B` PM chưa xác thực + fixture cùng ID kèm UUID `fixtureMarker`) trả `exit 2`, giữ nguyên `httpProjectCountAfter=1`, `sqlFixtureProjectCountAfter=1`, `sqlPmVerifiedAfter=false`; manifest cũ thiếu marker bị chặn; fresh seed + `--reset --backdate-demo-epoch` và nhánh PM chưa xác thực cùng DB đều PASS.
+  - FE (final bytes sau sửa `useEffectEvent`): strict ESLint **0/0**, `npm run build` **PASS** (`9.88s`), Vitest **256/256 (50/50 files)**, full Chromium `--workers=2 --repeat-each=2 --retries=0` **362/362 PASS (4.0m)**.
+  - Code Java và SQL migration không thay đổi so với `b4bc009` — giữ nguyên bộ kiểm chứng BE `p10-review-fixes-20261222T0315Z` (**892/892, 170/170 suites**, JAR SHA-256 `F1A5FF250DB55E17D7359461687FA6BAF663F7A4A4D7F59EC79DAB7714C02418`), `verify_integration.py` **34/34**, và `verify_phase.py` **P0–P7, P9, P10 PASS**.
+  - Flyway read-only (`2026-12-22T05:18:33Z`, `--no-fetch`): `deployed=53`, `main=53`, `local=54`, `next=55`, `merged_not_deployed=[]`.
+
+## Mốc vòng 1 — 22/12/2026, sửa 4 phát hiện P2 (F1–F4) trên BE #69 / FE #29
 
 Bốn phát hiện P2 từ `docs/superpowers/reviews/2026-12-22-p10-analytics-review.md` đã được tái hiện RED, sửa tối thiểu và kiểm chứng GREEN trên cả unit/integration/E2E lẫn PG17 disposable:
 

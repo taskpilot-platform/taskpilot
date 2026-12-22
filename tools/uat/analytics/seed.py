@@ -8,10 +8,13 @@ Safety guarantees (fail-closed):
 - Requires ANALYTICS_DEMO_BACKEND_URL to be plain http loopback without query/userinfo
 - Requires ANALYTICS_DEMO_DB_URL scheme postgresql/postgres, loopback host, no query/fragment,
   and DB name matching ^(taskpilot_uat|taskpilot_analytics_demo)[a-zA-Z0-9_]*$
-- Proves HTTP and SQL target the exact same database via a UUID marker before writing any SQL
+- Proves HTTP and SQL target the exact same database via a non-destructive target probe
+  (or fresh auth/challenge delta for an unverified/absent PM) BEFORE any SQL account activation
+  or destructive --reset deletion
 - NEVER updates global project_analytics_history_epoch unless --backdate-demo-epoch is passed
   AND zero unrelated projects exist in the database (after optional manifest-scoped --reset)
-- --reset ONLY deletes the fixture project recorded in --manifest with matching kind/DB/owner/marker
+- --reset requires an exact UUID fixtureMarker in --manifest and verifies matching
+  kind/databaseName/projectName/description/exact fixtureMarker/PM ownership on BOTH HTTP and SQL
 - Derives every public.tasks row directly from its final task_analytics_history event (exact 1:1 parity)
 """
 
@@ -37,17 +40,34 @@ from zoneinfo import ZoneInfo
 ALLOWED_HOSTS = {"127.0.0.1", "localhost"}
 ALLOWED_DB_SCHEMES = {"postgresql", "postgres"}
 ALLOWED_DB_NAME_RE = re.compile(r"^(taskpilot_uat|taskpilot_analytics_demo)[a-zA-Z0-9_]*$")
+FIXTURE_MARKER_RE = re.compile(
+    r"^fixtureToken=[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
 DEMO_PROJECT_NAME = "Analytics Demo Project"
 DEMO_KIND = "DEMO_TEST_FIXTURE_NOT_PRODUCTION_HISTORY"
 DEMO_DESCRIPTION_PREFIX = "DEMO/TEST FIXTURE for P10.1 Analytics"
 PROJECT_TZ = "Asia/Ho_Chi_Minh"
 DEMO_PASSWORD = os.environ.get("ANALYTICS_DEMO_PASSWORD", "LocalDemoOnly!2026")
+PM_EMAIL = "analytics-pm@demo.local"
 DEMO_EMAILS = {
-    "analytics-pm@demo.local",
+    PM_EMAIL,
     "analytics-an@demo.local",
     "analytics-minh@demo.local",
     "analytics-linh@demo.local",
 }
+
+
+@dataclass(frozen=True)
+class ResetTarget:
+    project_id: int
+    fixture_marker: str
+
+
+class HttpStatusError(RuntimeError):
+    def __init__(self, status: int, method: str, url: str, body: str) -> None:
+        super().__init__(f"{method} {url} -> {status}: {body}")
+        self.status = status
+        self.body = body
 
 
 @dataclass(frozen=True)
@@ -186,10 +206,17 @@ def validate_guards() -> tuple[str, str, str, str]:
     return backend_url, db_url, db_user, db_name
 
 
-def validate_reset_manifest(manifest_path: Path, db_name: str) -> int | None:
+def has_exact_fixture_marker(description: str, fixture_marker: str) -> bool:
+    return bool(re.search(rf"(?:^|\s){re.escape(fixture_marker)}(?:\s|$)", description or ""))
+
+
+def validate_reset_manifest(manifest_path: Path, db_name: str) -> ResetTarget | None:
     if not manifest_path.is_file():
         return None
-    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as err:
+        fail(f"Refusing --reset: invalid manifest JSON ({err}).")
     if data.get("kind") != DEMO_KIND:
         fail(f"Refusing --reset: manifest kind mismatch ({data.get('kind')!r}).")
     if data.get("databaseName") != db_name:
@@ -199,7 +226,13 @@ def validate_reset_manifest(manifest_path: Path, db_name: str) -> int | None:
     pid = data.get("projectId")
     if not isinstance(pid, int) or pid <= 0:
         fail(f"Refusing --reset: invalid manifest projectId ({pid!r}).")
-    return pid
+    marker = data.get("fixtureMarker")
+    if not isinstance(marker, str) or not FIXTURE_MARKER_RE.fullmatch(marker):
+        fail(
+            f"Refusing --reset: manifest missing valid UUID fixtureMarker ({marker!r}). "
+            "Legacy manifests without exact fixtureMarker fail closed."
+        )
+    return ResetTarget(project_id=pid, fixture_marker=marker)
 
 
 def verify_http_sql_same_project(sql_exec: Callable[[str], str], project_id: int, fixture_marker: str) -> None:
@@ -268,7 +301,252 @@ def http_json(method: str, url: str, payload: dict | None = None, token: str | N
             return resp.status, json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as err:
         body = err.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"{method} {url} -> {err.code}: {body}") from err
+        raise HttpStatusError(err.code, method, url, body) from err
+
+
+def try_http_json(
+    method: str,
+    url: str,
+    payload: dict | None = None,
+    token: str | None = None,
+    allow_statuses: tuple[int, ...] = (),
+) -> tuple[int, dict | None]:
+    try:
+        return http_json(method, url, payload, token)
+    except HttpStatusError as err:
+        if err.status in allow_statuses:
+            return err.status, None
+        raise
+
+
+def prove_same_database_via_probe_project(
+    backend_url: str,
+    sql_exec: Callable[[str], str],
+    pm_token: str,
+) -> None:
+    probe_marker = f"targetProbe={uuid.uuid4()}"
+    probe_name = f"Analytics Target Probe {uuid.uuid4().hex[:12]}"
+    probe_desc = f"{DEMO_DESCRIPTION_PREFIX} {probe_marker}"
+    probe_id: int | None = None
+    try:
+        _, probe_res = http_json(
+            "POST",
+            f"{backend_url}/api/v1/projects",
+            {
+                "name": probe_name,
+                "description": probe_desc,
+                "heuristicMode": "BALANCED",
+                "timezoneId": PROJECT_TZ,
+            },
+            pm_token,
+        )
+        probe_id = int(probe_res["data"]["id"])
+        matched = sql_exec(
+            f"SELECT count(*) FROM public.projects "
+            f"WHERE id = {probe_id} AND description = {q(probe_desc)};"
+        ).strip()
+        if matched != "1":
+            fail(
+                "HTTP backend and SQL target do not appear to point to the same database "
+                f"(probe project {probe_id} not found in SQL). Aborting before any SQL mutation or project deletion."
+            )
+    finally:
+        if probe_id is not None:
+            try:
+                http_json(
+                    "DELETE",
+                    f"{backend_url}/api/v1/projects/{probe_id}",
+                    {
+                        "confirmationText": f"DELETE {probe_id}",
+                        "requestId": str(uuid.uuid4()),
+                    },
+                    pm_token,
+                )
+            except Exception as err:
+                print(
+                    f"[analytics-demo-seed] WARN: failed to delete probe project {probe_id}: {err}",
+                    file=sys.stderr,
+                )
+
+
+def bootstrap_pm_and_prove_same_db(backend_url: str, sql: LocalSql) -> tuple[int, str]:
+    status, login_body = try_http_json(
+        "POST",
+        f"{backend_url}/api/v1/auth/login",
+        {"email": PM_EMAIL, "password": DEMO_PASSWORD},
+        allow_statuses=(401,),
+    )
+
+    if status == 200 and login_body and (login_body.get("data") or {}).get("token"):
+        pm_token = login_body["data"]["token"]
+        prove_same_database_via_probe_project(backend_url, sql.exec, pm_token)
+        row = sql.exec(
+            f"SELECT id || '|' || COALESCE(email_verified::text, 'false') "
+            f"FROM public.users WHERE lower(email) = lower({q(PM_EMAIL)}) LIMIT 1;"
+        ).strip()
+        if not row:
+            fail("HTTP backend and SQL target disagree: PM user missing in SQL after probe check.")
+        pm_id_str, verified = row.split("|", 1)
+        if verified != "true":
+            fail("HTTP backend and SQL target disagree on PM verification state.")
+        return int(pm_id_str), pm_token
+
+    if status == 200 and login_body and (login_body.get("data") or {}).get("outcome") == "EMAIL_VERIFICATION_REQUIRED":
+        row = sql.exec(
+            f"SELECT id || '|' || COALESCE(email_verified::text, 'false') "
+            f"FROM public.users WHERE lower(email) = lower({q(PM_EMAIL)}) LIMIT 1;"
+        ).strip()
+        if not row:
+            fail(
+                "HTTP backend and SQL target disagree: pending PM exists on HTTP but not in SQL. "
+                "Aborting before any SQL mutation or reset."
+            )
+        pm_id_str, verified = row.split("|", 1)
+        if verified == "true":
+            fail(
+                "HTTP backend and SQL target disagree on PM verification state. "
+                "Aborting before any SQL mutation or reset."
+            )
+        pm_id = int(pm_id_str)
+        if sql.exec("SELECT to_regclass('public.password_reset_tokens') IS NOT NULL;").strip() != "t":
+            fail(
+                "Target SQL database is missing public.password_reset_tokens; "
+                "cannot prove HTTP/SQL identity before activating pending PM account."
+            )
+        before_max_id = int(
+            sql.exec(
+                f"SELECT COALESCE(max(id), 0) FROM public.password_reset_tokens "
+                f"WHERE user_id = {pm_id} AND purpose = 'EMAIL_VERIFY';"
+            ).strip() or "0"
+        )
+        http_json("POST", f"{backend_url}/api/v1/auth/verify-email/resend", {"email": PM_EMAIL})
+        after_max_id = int(
+            sql.exec(
+                f"SELECT COALESCE(max(id), 0) FROM public.password_reset_tokens "
+                f"WHERE user_id = {pm_id} AND purpose = 'EMAIL_VERIFY';"
+            ).strip() or "0"
+        )
+        if after_max_id <= before_max_id:
+            fail(
+                "HTTP backend and SQL target do not appear to point to the same database "
+                "(verification challenge did not appear in SQL). Aborting before any SQL mutation or reset."
+            )
+        sql.exec(
+            f"UPDATE public.users SET email_verified = true, account_state = 'ACTIVE', status = 'AVAILABLE' "
+            f"WHERE id = {pm_id} AND lower(email) = lower({q(PM_EMAIL)});"
+        )
+        _, verified_login = http_json(
+            "POST",
+            f"{backend_url}/api/v1/auth/login",
+            {"email": PM_EMAIL, "password": DEMO_PASSWORD},
+        )
+        pm_token = verified_login["data"]["token"]
+        prove_same_database_via_probe_project(backend_url, sql.exec, pm_token)
+        return pm_id, pm_token
+
+    if status == 401:
+        row = sql.exec(
+            f"SELECT id || '|' || COALESCE(email_verified::text, 'false') "
+            f"FROM public.users WHERE lower(email) = lower({q(PM_EMAIL)}) LIMIT 1;"
+        ).strip()
+        if row:
+            fail(
+                f"{PM_EMAIL} exists in SQL but HTTP login returned 401. "
+                "Aborting before any SQL mutation or reset."
+            )
+        before_max_user_id = int(sql.exec("SELECT COALESCE(max(id), 0) FROM public.users;").strip() or "0")
+        reg_status, _ = try_http_json(
+            "POST",
+            f"{backend_url}/api/v1/auth/register",
+            {"email": PM_EMAIL, "password": DEMO_PASSWORD, "fullName": "Minh PM"},
+            allow_statuses=(409,),
+        )
+        if reg_status == 409:
+            fail(
+                "HTTP backend and SQL target do not appear to point to the same database "
+                f"({PM_EMAIL} already exists on HTTP but is absent in SQL). Aborting before any SQL mutation."
+            )
+        after_row = sql.exec(
+            f"SELECT id || '|' || COALESCE(email_verified::text, 'false') || '|' || COALESCE(account_state::text, '') "
+            f"FROM public.users WHERE lower(email) = lower({q(PM_EMAIL)}) LIMIT 1;"
+        ).strip()
+        if not after_row:
+            fail(
+                "HTTP backend and SQL target do not appear to point to the same database "
+                "(newly registered PM missing in SQL). Aborting before any SQL mutation."
+            )
+        pm_id_str, verified, account_state = after_row.split("|", 2)
+        pm_id = int(pm_id_str)
+        if pm_id <= before_max_user_id or verified != "false" or account_state != "PENDING_EMAIL":
+            fail(
+                "HTTP backend and SQL target disagree on newly registered PM state. "
+                "Aborting before any SQL mutation."
+            )
+        sql.exec(
+            f"UPDATE public.users SET email_verified = true, account_state = 'ACTIVE', status = 'AVAILABLE' "
+            f"WHERE id = {pm_id} AND lower(email) = lower({q(PM_EMAIL)});"
+        )
+        _, verified_login = http_json(
+            "POST",
+            f"{backend_url}/api/v1/auth/login",
+            {"email": PM_EMAIL, "password": DEMO_PASSWORD},
+        )
+        pm_token = verified_login["data"]["token"]
+        prove_same_database_via_probe_project(backend_url, sql.exec, pm_token)
+        return pm_id, pm_token
+
+    fail(f"Unexpected HTTP login response while verifying PM identity: status={status}.")
+
+
+def verify_reset_target_matches_both_http_and_sql(
+    backend_url: str,
+    sql_exec: Callable[[str], str],
+    pm_id: int,
+    pm_token: str,
+    reset_target: ResetTarget,
+) -> bool:
+    sql_raw = sql_exec(
+        f"SELECT json_build_object("
+        f"'name', p.name, "
+        f"'description', p.description, "
+        f"'isManager', EXISTS ("
+        f"SELECT 1 FROM public.project_members m "
+        f"WHERE m.project_id = p.id AND m.user_id = {pm_id} AND m.role = 'MANAGER'"
+        f"))::text "
+        f"FROM public.projects p WHERE p.id = {reset_target.project_id};"
+    ).strip()
+    http_status, http_body = try_http_json(
+        "GET",
+        f"{backend_url}/api/v1/projects/{reset_target.project_id}",
+        token=pm_token,
+        allow_statuses=(404,),
+    )
+    if not sql_raw and http_status == 404:
+        return False
+    if not sql_raw or http_status != 200 or not http_body:
+        fail(
+            f"Refusing --reset: HTTP (status={http_status}) and SQL (present={bool(sql_raw)}) "
+            f"disagree on project {reset_target.project_id}."
+        )
+    sql_proj = json.loads(sql_raw)
+    http_proj = http_body.get("data") or {}
+    sql_desc = sql_proj.get("description") or ""
+    http_desc = http_proj.get("description") or ""
+    if (
+        sql_proj.get("name") != DEMO_PROJECT_NAME
+        or http_proj.get("name") != DEMO_PROJECT_NAME
+        or not sql_desc.startswith(DEMO_DESCRIPTION_PREFIX)
+        or not http_desc.startswith(DEMO_DESCRIPTION_PREFIX)
+        or not has_exact_fixture_marker(sql_desc, reset_target.fixture_marker)
+        or not has_exact_fixture_marker(http_desc, reset_target.fixture_marker)
+        or sql_desc != http_desc
+        or sql_proj.get("isManager") is not True
+    ):
+        fail(
+            f"Refusing --reset: project {reset_target.project_id} failed exact HTTP+SQL "
+            "name/description/fixtureMarker/ownership verification."
+        )
+    return True
 
 
 def register_or_login(backend_url: str, sql: LocalSql, email: str, full_name: str) -> tuple[int, str]:
@@ -318,34 +596,27 @@ def main() -> None:
     sql = LocalSql(db_url, db_user, db_name)
     manifest_path = Path(args.manifest)
 
-    pm_id, pm_token = register_or_login(backend_url, sql, "analytics-pm@demo.local", "Minh PM")
+    reset_target: ResetTarget | None = None
+    if args.reset:
+        reset_target = validate_reset_manifest(manifest_path, db_name)
+
+    # Prove HTTP and SQL target the exact same DB BEFORE any SQL account activation or destructive reset.
+    pm_id, pm_token = bootstrap_pm_and_prove_same_db(backend_url, sql)
+
+    if reset_target is not None:
+        if verify_reset_target_matches_both_http_and_sql(backend_url, sql.exec, pm_id, pm_token, reset_target):
+            http_json("DELETE", f"{backend_url}/api/v1/projects/{reset_target.project_id}", {
+                "confirmationText": f"DELETE {reset_target.project_id}",
+                "requestId": str(uuid.uuid4()),
+            }, pm_token)
+
+    # Fail closed BEFORE creating any demo project or demo members if caller asks to backdate epoch in a populated DB.
+    if args.backdate_demo_epoch:
+        assert_exclusive_for_epoch_backdate(sql.exec, None)
+
     an_id, _ = register_or_login(backend_url, sql, "analytics-an@demo.local", "An Nguyen")
     minh_id, _ = register_or_login(backend_url, sql, "analytics-minh@demo.local", "Minh Tran")
     linh_id, _ = register_or_login(backend_url, sql, "analytics-linh@demo.local", "Linh Pham")
-
-    if args.reset:
-        reset_pid = validate_reset_manifest(manifest_path, db_name)
-        if reset_pid is not None:
-            owned = sql.exec(
-                f"SELECT count(*) FROM public.projects p "
-                f"JOIN public.project_members m ON m.project_id = p.id "
-                f"WHERE p.id = {reset_pid} AND p.name = {q(DEMO_PROJECT_NAME)} "
-                f"AND p.description LIKE {q(DEMO_DESCRIPTION_PREFIX + '%')} "
-                f"AND m.user_id = {pm_id} AND m.role = 'MANAGER';"
-            ).strip()
-            if owned == "1":
-                http_json("DELETE", f"{backend_url}/api/v1/projects/{reset_pid}", {
-                    "confirmationText": f"DELETE {reset_pid}",
-                    "requestId": str(uuid.uuid4()),
-                }, pm_token)
-            else:
-                exists = sql.exec(f"SELECT count(*) FROM public.projects WHERE id = {reset_pid};").strip()
-                if exists != "0":
-                    fail(f"Refusing --reset: project {reset_pid} does not match fixture ownership/marker.")
-
-    # Fail closed BEFORE creating any project if caller asks to backdate epoch in a populated DB.
-    if args.backdate_demo_epoch:
-        assert_exclusive_for_epoch_backdate(sql.exec, None)
 
     fixture_marker = f"fixtureToken={uuid.uuid4()}"
     _, proj_res = http_json("POST", f"{backend_url}/api/v1/projects", {
@@ -356,7 +627,7 @@ def main() -> None:
     }, pm_token)
     project_id = int(proj_res["data"]["id"])
 
-    # Prove HTTP and SQL point to the exact same database before any SQL write.
+    # Defense-in-depth confirmation before writing demo rows to the newly created fixture project.
     verify_http_sql_same_project(sql.exec, project_id, fixture_marker)
 
     if args.backdate_demo_epoch:

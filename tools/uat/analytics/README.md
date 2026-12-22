@@ -8,9 +8,9 @@ Strictly guarded local demo/test fixture builder for verifying P10.1 Burndown, V
 1. `ANALYTICS_DEMO_PROFILE=analytics-demo`
 2. `ANALYTICS_DEMO_BACKEND_URL` uses plain `http://127.0.0.1:<port>` or `http://localhost:<port>` with no query, fragment, or userinfo
 3. `ANALYTICS_DEMO_DB_URL` uses `postgresql://` or `postgres://`, host `127.0.0.1` or `localhost`, no query/fragment, and DB name matching `^(taskpilot_uat|taskpilot_analytics_demo)[a-zA-Z0-9_]*$`
-4. HTTP ↔ SQL target identity is verified via a UUID marker in the newly created project's `description` before any SQL mutation
+4. HTTP ↔ SQL target identity is proven **before** any SQL account activation or destructive `--reset` deletion (via a temporary UUID probe project deleted in `finally` when PM can log in, or via fresh `EMAIL_VERIFY` token delta / registration delta before activating PM)
 5. Global `project_analytics_history_epoch` is **never** modified unless `--backdate-demo-epoch` is explicitly passed **and** zero unrelated projects exist in the database
-6. `--reset` deletes only the exact project recorded in `--manifest` after verifying matching `kind`, `databaseName`, `projectName`, `description` prefix, and PM ownership (never deletes arbitrary projects by name)
+6. `--reset` requires a valid UUID `fixtureMarker` in `--manifest` (legacy manifests without `fixtureMarker` fail closed) and verifies exact `kind`, `databaseName`, `projectName`, `description`, `fixtureMarker`, and PM ownership on **both** HTTP and SQL before deleting
 7. Never reads `.env` or shared/production credentials; never backfills production history
 
 ## Seeded Scenarios

@@ -76,6 +76,7 @@ class AnalyticsSeedTest(unittest.TestCase):
         seed.assert_exclusive_for_epoch_backdate(lambda _sql: "0", 42)
 
     def test_validate_reset_manifest_rejects_mismatched_db_kind_or_name(self):
+        valid_marker = "fixtureToken=11111111-2222-3333-4444-555555555555"
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "manifest.json"
             p.write_text(json.dumps({
@@ -83,10 +84,128 @@ class AnalyticsSeedTest(unittest.TestCase):
                 "databaseName": "taskpilot_analytics_demo",
                 "projectName": seed.DEMO_PROJECT_NAME,
                 "projectId": 9,
+                "fixtureMarker": valid_marker,
             }), encoding="utf-8")
-            self.assertEqual(seed.validate_reset_manifest(p, "taskpilot_analytics_demo"), 9)
+            target = seed.validate_reset_manifest(p, "taskpilot_analytics_demo")
+            self.assertEqual(target, seed.ResetTarget(project_id=9, fixture_marker=valid_marker))
             with self.assertRaises(SystemExit) as ctx:
                 seed.validate_reset_manifest(p, "taskpilot_uat_other")
+            self.assertEqual(ctx.exception.code, 2)
+
+            p.write_text(json.dumps({
+                "kind": seed.DEMO_KIND,
+                "databaseName": "taskpilot_analytics_demo",
+                "projectName": seed.DEMO_PROJECT_NAME,
+                "projectId": 9,
+            }), encoding="utf-8")
+            with self.assertRaises(SystemExit) as ctx:
+                seed.validate_reset_manifest(p, "taskpilot_analytics_demo")
+            self.assertEqual(ctx.exception.code, 2)
+
+            p.write_text(json.dumps({
+                "kind": seed.DEMO_KIND,
+                "databaseName": "taskpilot_analytics_demo",
+                "projectName": seed.DEMO_PROJECT_NAME,
+                "projectId": 9,
+                "fixtureMarker": "fixtureToken=not-a-uuid",
+            }), encoding="utf-8")
+            with self.assertRaises(SystemExit) as ctx:
+                seed.validate_reset_manifest(p, "taskpilot_analytics_demo")
+            self.assertEqual(ctx.exception.code, 2)
+
+    def test_mismatched_http_and_sql_reset_blocks_before_any_sql_update_or_project_delete(self):
+        valid_marker = "fixtureToken=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        sql_calls = []
+        http_calls = []
+
+        class FakeSql:
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+            def exec(self, query: str) -> str:
+                sql_calls.append(query)
+                upper = query.upper()
+                if "UPDATE PUBLIC.USERS" in upper:
+                    return ""
+                if "FROM PUBLIC.USERS" in upper and "EMAIL_VERIFIED" in upper:
+                    return "7|false"
+                if "FROM PUBLIC.USERS" in upper:
+                    return "7"
+                if "COUNT(*)" in upper and "PUBLIC.PROJECTS" in upper and "TARGETPROBE=" in upper:
+                    return "0"
+                if "COUNT(*)" in upper and "PUBLIC.PROJECTS" in upper and "PROJECT_MEMBERS" in upper:
+                    return "1"
+                if "COUNT(*)" in upper and "PUBLIC.PROJECTS" in upper:
+                    return "0"
+                return ""
+
+        def fake_http(method: str, url: str, payload=None, token=None):
+            http_calls.append((method, url, payload))
+            if method == "POST" and url.endswith("/api/v1/auth/login"):
+                return 200, {"data": {"token": "pm-jwt", "outcome": "AUTHENTICATED"}}
+            if method == "POST" and url.endswith("/api/v1/projects"):
+                return 201, {"data": {"id": 99, "description": (payload or {}).get("description", "")}}
+            if method == "DELETE" and url.endswith("/api/v1/projects/99"):
+                return 200, {"data": None}
+            if method == "DELETE" and url.endswith("/api/v1/projects/3"):
+                return 200, {"data": None}
+            raise AssertionError(f"Unexpected HTTP call: {method} {url}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest_path = Path(tmp) / "manifest.json"
+            manifest_path.write_text(json.dumps({
+                "kind": seed.DEMO_KIND,
+                "databaseName": "taskpilot_analytics_demo_mismatch",
+                "projectName": seed.DEMO_PROJECT_NAME,
+                "projectId": 3,
+                "fixtureMarker": valid_marker,
+            }), encoding="utf-8")
+            with mock.patch.dict(os.environ, {
+                "ANALYTICS_DEMO_PROFILE": "analytics-demo",
+                "ANALYTICS_DEMO_BACKEND_URL": "http://127.0.0.1:18090",
+                "ANALYTICS_DEMO_DB_URL": "postgresql://uat:pass@127.0.0.1:55432/taskpilot_analytics_demo_mismatch",
+            }, clear=True), \
+                    mock.patch.object(seed, "LocalSql", FakeSql), \
+                    mock.patch.object(seed, "http_json", side_effect=fake_http), \
+                    mock.patch.object(sys, "argv", ["seed.py", "--manifest", str(manifest_path), "--reset"]):
+                with self.assertRaises(SystemExit) as ctx:
+                    seed.main()
+                self.assertEqual(ctx.exception.code, 2)
+
+        self.assertFalse(
+            any("UPDATE PUBLIC.USERS" in q.upper() for q in sql_calls),
+            f"SQL account UPDATE ran before same-DB proof: {sql_calls}",
+        )
+        self.assertFalse(
+            any(method == "DELETE" and url.endswith("/api/v1/projects/3") for method, url, _ in http_calls),
+            f"Existing HTTP project 3 was deleted before same-DB proof: {http_calls}",
+        )
+
+    def test_verify_reset_target_requires_exact_marker_on_both_http_and_sql(self):
+        marker_a = "fixtureToken=11111111-2222-3333-4444-555555555555"
+        marker_b = "fixtureToken=66666666-7777-8888-9999-000000000000"
+        desc_a = f"{seed.DEMO_DESCRIPTION_PREFIX} {marker_a}"
+        desc_b = f"{seed.DEMO_DESCRIPTION_PREFIX} {marker_b}"
+        target = seed.ResetTarget(project_id=5, fixture_marker=marker_a)
+
+        sql_match = json.dumps({"name": seed.DEMO_PROJECT_NAME, "description": desc_a, "isManager": True})
+        sql_other = json.dumps({"name": seed.DEMO_PROJECT_NAME, "description": desc_b, "isManager": True})
+
+        with mock.patch.object(seed, "try_http_json", return_value=(200, {"data": {"name": seed.DEMO_PROJECT_NAME, "description": desc_a}})):
+            self.assertTrue(seed.verify_reset_target_matches_both_http_and_sql("http://127.0.0.1:18090", lambda _q: sql_match, 1, "tok", target))
+            with self.assertRaises(SystemExit) as ctx:
+                seed.verify_reset_target_matches_both_http_and_sql("http://127.0.0.1:18090", lambda _q: sql_other, 1, "tok", target)
+            self.assertEqual(ctx.exception.code, 2)
+
+        with mock.patch.object(seed, "try_http_json", return_value=(200, {"data": {"name": seed.DEMO_PROJECT_NAME, "description": desc_b}})):
+            with self.assertRaises(SystemExit) as ctx:
+                seed.verify_reset_target_matches_both_http_and_sql("http://127.0.0.1:18090", lambda _q: sql_match, 1, "tok", target)
+            self.assertEqual(ctx.exception.code, 2)
+
+        with mock.patch.object(seed, "try_http_json", return_value=(404, None)):
+            self.assertFalse(seed.verify_reset_target_matches_both_http_and_sql("http://127.0.0.1:18090", lambda _q: "", 1, "tok", target))
+            with self.assertRaises(SystemExit) as ctx:
+                seed.verify_reset_target_matches_both_http_and_sql("http://127.0.0.1:18090", lambda _q: sql_match, 1, "tok", target)
             self.assertEqual(ctx.exception.code, 2)
 
 
