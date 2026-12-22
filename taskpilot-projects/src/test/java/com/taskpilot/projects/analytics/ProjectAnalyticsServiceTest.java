@@ -167,4 +167,47 @@ class ProjectAnalyticsServiceTest {
         assertThat(res.coverage().status()).isEqualTo("PARTIAL");
         assertThat(res.coverage().gaps()).anyMatch(g -> g.contains("mid-day"));
     }
+    @Test void rejectsMalformedOrUnsupportedClosureSnapshotElementsWithoutZeroCounts() {
+        List<String> invalidPayloads = List.of(
+                "[null]",
+                "[{}]",
+                "[{\"taskId\":1,\"status\":\"BLOCKED\",\"closureAction\":\"CARRIED_OVER\"}]",
+                "[{\"taskId\":1,\"status\":\"DONE\",\"closureAction\":\"CARRIED_OVER\",\"completionEvidenceStatus\":\"INDEPENDENT_ACCEPTED\"}]",
+                "[{\"taskId\":1,\"status\":\"TODO\",\"closureAction\":\"RETAINED_DONE\"}]",
+                "[{\"taskId\":1,\"status\":\"DONE\",\"closureAction\":\"UNKNOWN\"}]",
+                "[{\"taskId\":1,\"status\":\"DONE\",\"closureAction\":\"RETAINED_DONE\",\"completionEvidenceStatus\":\"BOGUS\"}]",
+                "[{\"taskId\":1,\"status\":\"DONE\",\"closureAction\":\"RETAINED_DONE\",\"completionEvidenceStatus\":123}]"
+        );
+        for (int i = 0; i < invalidPayloads.size(); i++) {
+            String payload = invalidPayloads.get(i);
+            long sprintId = 100L + i;
+            Instant invalidClosedAt = Instant.parse("2026-11-01T10:00:00Z");
+            Instant validClosedAt = Instant.parse("2026-12-01T10:00:00Z");
+            when(query.velocity(1L, 12)).thenReturn(new AnalyticsHistoryQuery.VelocityData(
+                    List.of(
+                            new AnalyticsHistoryQuery.ClosedSprintRow(sprintId, "Corrupt Sprint", invalidClosedAt),
+                            new AnalyticsHistoryQuery.ClosedSprintRow(200L, "Legacy Null Evidence Sprint", validClosedAt)
+                    ),
+                    Map.of(
+                            sprintId, new AnalyticsHistoryQuery.ClosureSnapshotRow(sprintId, invalidClosedAt, 7, 2, payload),
+                            200L, new AnalyticsHistoryQuery.ClosureSnapshotRow(
+                                    200L, validClosedAt, 1, 0,
+                                    "[{\"taskId\":9,\"status\":\"DONE\",\"closureAction\":\"RETAINED_DONE\",\"completionEvidenceStatus\":null}]")
+                    ),
+                    Map.of()
+            ));
+            var res = service.velocity(1L, 12, null, 2L);
+            assertThat(res.coverage().status()).as("payload=%s", payload).isEqualTo("PARTIAL");
+            assertThat(res.coverage().availableSince()).as("invalid snapshot must not shift availableSince for payload=%s", payload).isEqualTo(validClosedAt);
+            var bad = res.sprints().getFirst();
+            assertThat(bad.coverageStatus()).as("payload=%s", payload).isEqualTo("INVALID_SNAPSHOT");
+            assertThat(bad.acceptedDoneTasks()).as("payload=%s", payload).isNull();
+            assertThat(bad.legacyDoneTasks()).as("payload=%s", payload).isNull();
+            assertThat(bad.selfAttestedDoneTasks()).as("payload=%s", payload).isNull();
+            var legacyNull = res.sprints().getLast();
+            assertThat(legacyNull.coverageStatus()).isEqualTo("COMPLETE");
+            assertThat(legacyNull.legacyDoneTasks()).isEqualTo(1);
+            assertThat(legacyNull.acceptedDoneTasks()).isZero();
+        }
+    }
 }

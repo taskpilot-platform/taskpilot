@@ -1,6 +1,20 @@
 # Trạng thái bàn giao remediation
 
-## Cập nhật hiện tại — 20/12/2026, P10.1 Project Analytics hoàn thành và đã kiểm chứng
+## Cập nhật hiện tại — 22/12/2026, sửa xong 4 phát hiện P2 (F1–F4) trên BE #69 / FE #29
+
+Bốn phát hiện P2 từ `docs/superpowers/reviews/2026-12-22-p10-analytics-review.md` đã được tái hiện RED, sửa tối thiểu và kiểm chứng GREEN trên cả unit/integration/E2E lẫn PG17 disposable:
+
+- **F1 (FE `ProjectWorkspacePage.tsx`):** Bổ sung `activeProjectIdRef`, `workspaceLoadEpochRef`, `tabLoadEpochRef` chặn mọi state write, `toast.error`, `finally` và continuation sau `await` trong `loadBaseData`, `loadTabData`, `loadData` và tab-reload `useEffect`. Regression `e2e/19-project-analytics.spec.ts` kiểm chứng cả `late-success` và `late-failure` khi điều hướng SPA từ project 100 → 200.
+- **F2 (BE `tools/uat/analytics/seed.py`):** Chuyển toàn bộ fixture task (`t1`–`t14`, gồm `t7` soft-delete và `t9`–`t14` ở backlog) sang một nguồn khai báo duy nhất (`DEMO_TASK_SPECS`), suy ra hàng `public.tasks` trực tiếp từ event cuối (exact 1:1 parity `version`, `sprint_id`, `status`, `evidence_status`, `deleted`) kèm SQL assert sau seed. Kiểm chứng thật: `POST /api/v1/tasks/{t1}/workflow/reopen` (`3 → 4`) ghi `4:IN_PROGRESS` và hạ burndown từ `accepted=2/remaining=5` → `accepted=1/remaining=6`; An Nguyen `4` open / `2` overdue.
+- **F3 (BE `tools/uat/analytics/seed.py`):** Xác minh HTTP↔SQL cùng DB bằng UUID marker trước mọi lệnh ghi SQL; chỉ cho phép lùi `project_analytics_history_epoch` khi truyền `--backdate-demo-epoch` **và** không còn project khác trong DB (mặc định không sửa epoch toàn cục); `--reset` chỉ xóa đúng `projectId` thuộc manifest khớp `kind`/`databaseName`/`projectName`/`description`/quyền PM. Đã kiểm chứng trên DB có project 1 không liên quan: `--backdate-demo-epoch` bị chặn (`exit 2`), chạy không cờ giữ project 1 `NO_HISTORY`/`null`, `--reset` manifest giả mạo bị chặn (`exit 2`).
+- **F4 (BE `ProjectAnalyticsService.parseClosureSnapshot`):** Kiểm tra chặt từng phần tử JSON object, `status ∈ {TODO,IN_PROGRESS,REVIEW,DONE}`, `closureAction` khớp (`DONE → RETAINED_DONE`, còn lại `→ CARRIED_OVER`), và `completionEvidenceStatus` hợp lệ (`null`/thiếu giữ tương thích legacy; chuỗi lạ hoặc phần tử `[null]`/`[{}]` trả `INVALID_SNAPSHOT`, các count `null`, không dịch `availableSince`).
+- **Kiểm chứng mới (final bytes):**
+  - BE `clean verify` (`RUN_ID=p10-review-fixes-20261222T0315Z`, `STARTED_AT=2026-12-22T03:12:30Z`): **892/892 PASS, 170/170 suites, 0 failures/errors/skipped** (`contracts` 49, `infrastructure` 124, `users` 56, `ai` 317, `projects` 164, `app` 182). `verify_integration.py`: **34/34 PASS**. `verify_phase.py` **P0–P7, P9, P10**: **ALL PASS**. Python unit tests: **4/4** seed, **29/29** Flyway, **22/22** verification. JAR SHA-256: `F1A5FF250DB55E17D7359461687FA6BAF663F7A4A4D7F59EC79DAB7714C02418`.
+  - Live PG17 F2/F3/F4 script (`D:/HK6-UIT/DA1/scratch/p10-fix-live-verify/verify-f2-f3-f4.py`): **PASS**.
+  - FE: Vitest **256/256 (50/50 files)**, strict ESLint **0/0**, `npm run build` **PASS**, full Chromium `--workers=2 --repeat-each=2 --retries=0` **358/358 PASS**.
+  - Flyway read-only (`2026-12-22T03:25:10Z`): `deployed=53`, `main=53`, `local=54`, `next=55`, `merged_not_deployed=[]`.
+
+## Mốc trước review — 20/12/2026, P10.1 Project Analytics hoàn thành và đã kiểm chứng
 
 Nhánh `feat/project-analytics` ở cả hai repo được tạo từ `origin/main` sau khi Adaptive PRs đã merge (BE [#68](https://github.com/taskpilot-platform/taskpilot/pull/68) `e1f9e66`, FE [#28](https://github.com/taskpilot-platform/taskpilot-frontend/pull/28) `ccdead7`). WIP backend `def34b3` được hoàn thiện đầy đủ; không revert bất kỳ fix Adaptive P8/P9 nào.
 

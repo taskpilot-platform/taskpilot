@@ -318,6 +318,35 @@ class ProjectAnalyticsControllerIntegrationTest {
         assertThat(vel.path("sprints").get(1).path("selfAttestedDoneTasks").asInt()).isEqualTo(1);
         assertThat(vel.path("sprints").get(1).path("corrections")).hasSize(1);
 
+        // Malformed closure snapshot element ([null]) must return INVALID_SNAPSHOT with null counts (never COMPLETE zeros).
+        SprintEntity malformedClosed = createSprint(project.getId(), "Malformed Snapshot", SprintStatus.COMPLETED,
+                LocalDate.parse("2026-11-29"), LocalDate.parse("2026-12-05"), Instant.parse("2026-12-05T18:00:00Z"));
+        snapshotRepository.saveAndFlush(SprintClosureSnapshotEntity.builder()
+                .sprintId(malformedClosed.getId())
+                .projectId(project.getId())
+                .sprintName(malformedClosed.getName())
+                .sprintVersionAtClose(1L)
+                .carryoverDestination("BACKLOG")
+                .totalTasksAtClose(7)
+                .doneTasksRetained(5)
+                .carriedOverTotal(2)
+                .carriedOverTodo(1)
+                .carriedOverInProgress(1)
+                .carriedOverReview(0)
+                .snapshotPayloadJson("[null]")
+                .closedByUserId(manager.getId())
+                .closedAt(Instant.parse("2026-12-05T18:00:00Z"))
+                .requestId(UUID.randomUUID())
+                .build());
+        HttpResponse<String> malformedVelRes = get("/api/v1/projects/" + project.getId() + "/analytics/velocity?limit=12", jwt);
+        assertThat(malformedVelRes.statusCode()).isEqualTo(200);
+        JsonNode malformedSprint = MAPPER.readTree(malformedVelRes.body()).path("data").path("sprints").get(2);
+        assertThat(malformedSprint.path("sprintId").asLong()).isEqualTo(malformedClosed.getId());
+        assertThat(malformedSprint.path("coverageStatus").asText()).isEqualTo("INVALID_SNAPSHOT");
+        assertThat(malformedSprint.path("acceptedDoneTasks").isNull()).isTrue();
+        assertThat(malformedSprint.path("legacyDoneTasks").isNull()).isTrue();
+        assertThat(malformedSprint.path("selfAttestedDoneTasks").isNull()).isTrue();
+
         // Workload: assigned open/overdue + unassigned open/overdue
         taskRepository.saveAndFlush(TaskEntity.builder()
                 .projectId(project.getId())

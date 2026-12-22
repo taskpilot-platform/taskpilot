@@ -1509,7 +1509,8 @@
           "dstSpringForwardBoundaryUsesExactLocalMidnight",
           "rejectsLimitZeroAndReturnsNoHistoryWhenAllDaysPrecedeCollection",
           "defaultsOldSprintWithoutStartDateAndClampsOverNinetyDaysWithoutExplicitRange",
-          "midDayCollectionStartMarksCoveragePartial"
+          "midDayCollectionStartMarksCoveragePartial",
+          "rejectsMalformedOrUnsupportedClosureSnapshotElementsWithoutZeroCounts"
         ],
         "com.taskpilot.app.analytics.AnalyticsHistoryIntegrationTest": [
           "upgradeV53ToV54CreatesTruthfulMigrationTimeBaselineAndEnforcesRls",

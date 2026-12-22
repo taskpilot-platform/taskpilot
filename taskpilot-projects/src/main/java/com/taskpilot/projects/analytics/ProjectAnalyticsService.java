@@ -284,10 +284,6 @@ public class ProjectAnalyticsService {
                 continue;
             }
 
-            if (earliestSnapshot == null || snapshot.closedAt().isBefore(earliestSnapshot)) {
-                earliestSnapshot = snapshot.closedAt();
-            }
-
             SnapshotCounts counts = parseClosureSnapshot(snapshot.snapshotPayloadJson());
             if (counts == null) {
                 snapshotMissing++;
@@ -304,6 +300,10 @@ public class ProjectAnalyticsService {
                         "INVALID_SNAPSHOT",
                         corrections));
                 continue;
+            }
+
+            if (earliestSnapshot == null || snapshot.closedAt().isBefore(earliestSnapshot)) {
+                earliestSnapshot = snapshot.closedAt();
             }
 
             snapshotCovered++;
@@ -359,6 +359,9 @@ public class ProjectAnalyticsService {
     private record SnapshotCounts(int acceptedDone, int legacyDone, int selfAttestedDone) {
     }
 
+    private static final java.util.Set<String> SUPPORTED_TASK_STATUSES =
+            java.util.Set.of("TODO", "IN_PROGRESS", "REVIEW", "DONE");
+
     private SnapshotCounts parseClosureSnapshot(String json) {
         if (json == null || json.isBlank()) {
             return null;
@@ -372,19 +375,43 @@ public class ProjectAnalyticsService {
             int legacy = 0;
             int selfAttested = 0;
             for (JsonNode item : root) {
-                String status = item.path("status").asText("");
-                String closureAction = item.path("closureAction").asText("");
-                if (!"DONE".equals(status) || "CARRIED_OVER".equals(closureAction)) {
-                    continue;
+                if (item == null || !item.isObject()) {
+                    return null;
                 }
-                JsonNode evidenceNode = item.get("completionEvidenceStatus");
-                String evidence = evidenceNode == null || evidenceNode.isNull() ? "" : evidenceNode.asText("");
-                if (EvidenceStatus.INDEPENDENT_ACCEPTED.name().equals(evidence)) {
-                    accepted++;
-                } else if (EvidenceStatus.SELF_ATTESTED.name().equals(evidence)) {
-                    selfAttested++;
-                } else {
-                    legacy++;
+                JsonNode statusNode = item.get("status");
+                JsonNode actionNode = item.get("closureAction");
+                if (statusNode == null || !statusNode.isTextual()
+                        || actionNode == null || !actionNode.isTextual()) {
+                    return null;
+                }
+                String status = statusNode.asText();
+                String closureAction = actionNode.asText();
+                if (!SUPPORTED_TASK_STATUSES.contains(status)) {
+                    return null;
+                }
+                if ("DONE".equals(status)) {
+                    if (!"RETAINED_DONE".equals(closureAction)) {
+                        return null;
+                    }
+                    JsonNode evidenceNode = item.get("completionEvidenceStatus");
+                    if (evidenceNode == null || evidenceNode.isNull()) {
+                        legacy++;
+                    } else if (!evidenceNode.isTextual()) {
+                        return null;
+                    } else {
+                        String evidence = evidenceNode.asText();
+                        if (EvidenceStatus.INDEPENDENT_ACCEPTED.name().equals(evidence)) {
+                            accepted++;
+                        } else if (EvidenceStatus.SELF_ATTESTED.name().equals(evidence)) {
+                            selfAttested++;
+                        } else if (EvidenceStatus.LEGACY_UNVERIFIED.name().equals(evidence)) {
+                            legacy++;
+                        } else {
+                            return null;
+                        }
+                    }
+                } else if (!"CARRIED_OVER".equals(closureAction)) {
+                    return null;
                 }
             }
             return new SnapshotCounts(accepted, legacy, selfAttested);
