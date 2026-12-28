@@ -241,6 +241,22 @@ public class TimeoutFallbackHandler {
             return;
         }
 
+        if (textModel == null) {
+            if (terminalFinalized.compareAndSet(false, true)) {
+                if (onTurnCompleted != null) {
+                    onTurnCompleted.run();
+                }
+                log.warn("[ForceTextOnly] No eligible text model available for session {} (empty filtered chain). Failing closed.", sessionId);
+                String fallback = buildTextOnlyTimeoutResponse(toolCallSummaries);
+                finalizeForceTextOnlyResponse(emitter, session, sessionId, userId, userInput, systemPrompt,
+                        "none", startTime, clientMessageId, clientDisconnected, toolCallSummaries, toolNames,
+                        fallback, null, generatingMarked, FinalizerTerminalCause.MODEL_CANDIDATES_EXHAUSTED,
+                        "terminalCause=MODEL_CANDIDATES_EXHAUSTED");
+                sseTransport.safeComplete(emitter, emitterCompleted);
+            }
+            return;
+        }
+
         if (tracker != null && !tracker.hasTimeForNextCall()) {
             if (terminalFinalized.compareAndSet(false, true)) {
                 if (onTurnCompleted != null) {

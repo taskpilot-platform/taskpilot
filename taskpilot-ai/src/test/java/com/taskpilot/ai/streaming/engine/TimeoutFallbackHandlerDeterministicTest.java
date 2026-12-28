@@ -98,6 +98,33 @@ class TimeoutFallbackHandlerDeterministicTest {
     }
 
     @Test
+    @DisplayName("Null text model from empty filtered chain fails closed with MODEL_CANDIDATES_EXHAUSTED")
+    void forceTextOnlyResponseFailsClosedWhenModelIsNull() {
+        SseEmitter emitter = mock(SseEmitter.class);
+        AtomicBoolean emitterCompleted = new AtomicBoolean(false);
+        ChatSessionEntity session = mock(ChatSessionEntity.class);
+        AtomicBoolean completedCallback = new AtomicBoolean(false);
+
+        handler.forceTextOnlyResponse(
+                emitter, emitterCompleted, session, 900L, 1L, "hello",
+                new ArrayList<>(List.of(SystemMessage.from("sys"), UserMessage.from("hello"))),
+                "sys", null, null, System.currentTimeMillis(),
+                false, "null-model-msg", new StringBuilder(),
+                new AtomicBoolean(false), new AtomicBoolean(false), false,
+                List.of(), new LinkedHashSet<>(), "guardrail",
+                null, null, null, () -> completedCallback.set(true));
+
+        assertThat(completedCallback.get()).isTrue();
+        assertThat(fakeModel.getInvocationCount()).isZero();
+        verify(postProcessor, times(1)).saveSessionMessagesAndLogsAsync(
+                eq(session), eq(900L), eq(1L), eq("hello"), eq("sys"),
+                eq(EXPECTED_TERMINAL_DEGRADATION), any(), any(), any(), eq("none"),
+                anyInt(), anyLong(), eq("null-model-msg"),
+                eq("terminalCause=MODEL_CANDIDATES_EXHAUSTED"));
+        verify(sseTransport, times(1)).safeComplete(eq(emitter), eq(emitterCompleted));
+    }
+
+    @Test
     @DisplayName("Test E: Finalizer remains silent -> 25s watchdog wins, fallback text finalized, late callbacks ignored")
     void testE_finalizerRemainsSilent_watchdogWinsOnce() {
         AtomicReference<FinalizerDiagnosticOutcome> capturedOutcome = new AtomicReference<>();

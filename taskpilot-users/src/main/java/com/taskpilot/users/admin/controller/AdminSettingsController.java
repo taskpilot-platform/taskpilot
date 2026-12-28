@@ -24,13 +24,8 @@ public class AdminSettingsController {
     @GetMapping
     public ApiResponse<List<SystemSettingResponse>> getAllSettings(
             @RequestParam(required = false) String keyword) {
-        try {
-            List<SystemSettingResponse> settings = adminSettingsService.getAllSettings(keyword);
-            return ApiResponse.ok("Settings retrieved successfully", settings);
-        } catch (Exception e) {
-            e.printStackTrace();
-            throw e;
-        }
+        List<SystemSettingResponse> settings = adminSettingsService.getAllSettings(keyword);
+        return ApiResponse.ok("Settings retrieved successfully", settings);
     }
 
     @Operation(summary = "Update Config", description = "Create or update a system setting.")

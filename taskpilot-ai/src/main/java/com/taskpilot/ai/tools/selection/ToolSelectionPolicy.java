@@ -43,8 +43,20 @@ public class ToolSelectionPolicy {
             boolean isWriteIntent,
             boolean expanded,
             Long currentProjectId) {
+        return selectTools(message, allTools, detectedScopes, isWriteIntent, expanded, currentProjectId, 0);
+    }
 
-        int maxTools = expanded ? EXPANDED_MAX_TOOLS : DEFAULT_MAX_TOOLS;
+    public List<String> selectTools(
+            String message,
+            Map<String, ToolMeta> allTools,
+            Set<ToolScope> detectedScopes,
+            boolean isWriteIntent,
+            boolean expanded,
+            Long currentProjectId,
+            int requestedMaxTools) {
+
+        int policyCap = expanded ? EXPANDED_MAX_TOOLS : DEFAULT_MAX_TOOLS;
+        int maxTools = requestedMaxTools > 0 ? Math.min(requestedMaxTools, policyCap) : policyCap;
         String normalized = KeywordMatcher.normalize(message);
 
         Set<String> selected = new LinkedHashSet<>();
@@ -122,18 +134,23 @@ public class ToolSelectionPolicy {
                 }
             }
 
-            // Keyword matches
+            // Keyword matches (direct keyword relevance outweighs generic scope/priority bystanders)
             int kwMatches = KeywordMatcher.countMatches(normalized, meta.keywords());
-            score += kwMatches * 15;
+            if (kwMatches > 0) {
+                score += 30 + kwMatches * 35;
+            }
 
             // Must have an explicit relevance signal (keyword match or scope match) unless essential
             if (!meta.essential() && kwMatches == 0 && !scopeMatched) {
                 continue;
             }
 
-            // Write intent boost
+            // Write intent boost plus verb-family alignment for natural phrasing (e.g. "lập giùm tôi 1 cái project")
             if (isWriteIntent && !meta.readOnly()) {
                 score += 25;
+                if (matchesActionVerbFamily(name, normalized)) {
+                    score += 40;
+                }
             }
 
             scoredList.add(new ScoredCandidate(name, score));
@@ -154,6 +171,67 @@ public class ToolSelectionPolicy {
                 selected.size(), maxTools, normalized.length() > 50 ? normalized.substring(0, 50) + "..." : normalized, selected);
 
         return new ArrayList<>(selected);
+    }
+
+    private boolean matchesActionVerbFamily(String toolName, String normalized) {
+        if (toolName.startsWith("create") || toolName.startsWith("add")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("tao", "lap", "khoi tao", "them", "create", "add"));
+        }
+        if (toolName.startsWith("patch") || toolName.startsWith("update")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("sua", "chinh sua", "cap nhat", "doi", "thay doi", "rename", "update", "patch"));
+        }
+        if (toolName.startsWith("delete") || toolName.startsWith("remove")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("xoa", "go bo", "kick", "delete", "remove"));
+        }
+        if (toolName.startsWith("archive")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("archive", "luu tru"));
+        }
+        if (toolName.startsWith("restore")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("restore", "khoi phuc"));
+        }
+        if (toolName.startsWith("join")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("join", "tham gia"));
+        }
+        if (toolName.startsWith("leave")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("leave", "roi khoi"));
+        }
+        if (toolName.startsWith("move")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("move", "di chuyen", "kanban", "chuyen cot"));
+        }
+        if (toolName.startsWith("assign")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("assign", "reassign", "giao", "gan", "phan cong", "vao sprint", "dua vao sprint"));
+        }
+        if (toolName.startsWith("start")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("start", "bat dau"));
+        }
+        if (toolName.startsWith("complete")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("complete", "hoan thanh"));
+        }
+        if (toolName.startsWith("mark")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("danh dau", "mark read", "mark all read", "da doc"));
+        }
+        if (toolName.startsWith("send")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("gui thong bao", "dang thong bao", "broadcast", "announcement", "gui len kenh", "gui vao nhom"));
+        }
+        if (toolName.startsWith("schedule")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("dat lich", "len lich", "tao cuoc hop", "schedule meeting", "hen lich"));
+        }
+        if (toolName.startsWith("submit")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("nop", "gui duyet", "submit"));
+        }
+        if (toolName.startsWith("withdraw")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("rut", "huy nop", "withdraw"));
+        }
+        if (toolName.startsWith("review")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("duyet", "cham diem", "self attest", "review task", "review submission"));
+        }
+        if (toolName.startsWith("reopen")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("mo lai", "reopen"));
+        }
+        if (toolName.startsWith("supersede")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("sua danh gia", "cap nhat danh gia", "supersede"));
+        }
+        return false;
     }
 
     private record ScoredCandidate(String name, int score) {}

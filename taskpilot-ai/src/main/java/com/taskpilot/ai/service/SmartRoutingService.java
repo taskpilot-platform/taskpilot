@@ -3,6 +3,7 @@ package com.taskpilot.ai.service;
 import com.taskpilot.ai.config.AiModelConfig;
 import com.taskpilot.ai.gatekeeper.GatekeeperService;
 import com.taskpilot.ai.routing.CandidateChainBuilder;
+import com.taskpilot.ai.routing.CopilotModelPolicy;
 import com.taskpilot.ai.routing.CopilotRoutingProperties;
 import com.taskpilot.ai.routing.ModelCandidate;
 import com.taskpilot.ai.util.TokenEstimationUtil;
@@ -332,11 +333,12 @@ public class SmartRoutingService {
     }
 
     public RoutingDecision route(String userMessage, String contextHistory) {
-        String normalized = normalize(userMessage);
+        String outerUserMessage = stripQuotedPayloads(userMessage);
+        String normalized = normalize(outerUserMessage);
         String normalizedContext = normalize(contextHistory);
         boolean directAssignmentExecution = isDirectAssignmentExecution(normalized, normalizedContext);
         boolean pendingActionConfirmation = isPendingActionConfirmation(userMessage, normalized);
-        boolean requiresAHP = directAssignmentExecution || pendingActionConfirmation ? false : resolveRequiresAHP(userMessage);
+        boolean requiresAHP = directAssignmentExecution || pendingActionConfirmation ? false : resolveRequiresAHP(outerUserMessage);
 
         int estimatedTokens = tokenEstimationUtil.estimateTotal(userMessage, contextHistory);
         log.info("[SmartRouting] Route requested. groqEnabled={}, groqOssReasoningModel={}, groqOssReasoningTextModel={}, openRouterEnabled={}, requiresAHP={}, tokens: {}",
@@ -352,7 +354,8 @@ public class SmartRoutingService {
         ));
 
         boolean likelyNeedsTools = pendingActionConfirmation || directAssignmentExecution || hasExecutionVerb
-                || detectScopes(userMessage).contains(ToolScope.KNOWLEDGE)
+                || isWriteIntent(userMessage)
+                || detectScopes(outerUserMessage).contains(ToolScope.KNOWLEDGE)
                 || containsAny(normalized, splitKeywords(toolKeywordsRaw));
         boolean heavyContext = estimatedTokens > tokenThreshold;
 
@@ -389,7 +392,7 @@ public class SmartRoutingService {
 
     public Set<ToolScope> detectScopes(String message) {
         Set<ToolScope> scopes = EnumSet.noneOf(ToolScope.class);
-        String normalized = normalize(message);
+        String normalized = normalize(stripQuotedPayloads(message));
         
         if (containsAny(normalized, List.of("task", "cong viec", "cong việc", "tao task", "tao cong viec", "status", "nhiem vu"))) scopes.add(ToolScope.TASK);
         if (containsAny(normalized, List.of("sprint", "chu ky"))) scopes.add(ToolScope.SPRINT);
@@ -557,143 +560,101 @@ public class SmartRoutingService {
     }
 
     public static boolean isRetiredModel(String modelName) {
-        if (modelName == null || modelName.isBlank()) {
-            return false;
-        }
-        String lower = modelName.trim().toLowerCase(Locale.ROOT);
-        return lower.contains("llama-3.3")
-                || lower.contains("llama-3.1-8b")
-                || lower.contains("llama-4-scout")
-                || lower.contains("gemini-2.0-flash")
-                || lower.contains("gpt-4o")
-                || lower.contains("deepseek-r1");
+        return CopilotModelPolicy.isRetiredModel(modelName);
     }
 
     private StreamingChatModel resolveModelByPriority(String type) {
+        boolean isTextType = type != null && ("text".equalsIgnoreCase(type) || type.endsWith("text"));
+        boolean requiresTools = !isTextType;
+        String targetModelType = isTextType ? "text" : "reasoning";
         try {
-            java.util.Optional<java.util.Map<String, Object>> priorityRaw = systemSettingPort.findJsonObjectByKey("ai.model_priority");
-            if (priorityRaw.isPresent() && !priorityRaw.get().isEmpty()) {
-                Object modelsObj = priorityRaw.get().get("models");
-                if (modelsObj instanceof List<?> list && !list.isEmpty()) {
-                    for (int targetIndex = 0; targetIndex < list.size(); targetIndex++) {
-                        Object item = list.get(targetIndex);
-                        if (item instanceof java.util.Map<?, ?> map) {
-                            String provider = map.containsKey("provider") ? String.valueOf(map.get("provider")).toUpperCase(Locale.ROOT) : "";
-                            String modelName = map.containsKey("model") ? String.valueOf(map.get("model")) : "";
-                            if (isRetiredModel(modelName)) {
-                                log.warn("[SmartRouting] Skipping retired model from DB priority list: provider={}, model={}", provider, modelName);
-                                continue;
-                            }
-                            StreamingChatModel resolved = getModelByProviderAndName(provider, modelName, type);
-                            if (resolved != null) {
-                                return resolved;
-                            }
-                        }
-                    }
+            List<ModelCandidate> chain = candidateChain(requiresTools);
+            for (ModelCandidate candidate : chain) {
+                StreamingChatModel resolved = resolveCandidateModel(candidate, targetModelType);
+                if (resolved != null) {
+                    return resolved;
                 }
             }
+            log.warn("[SmartRouting] Candidate chain yielded no usable model for type={} (requiresTools={}); failing closed",
+                    type, requiresTools);
         } catch (Exception e) {
-            log.warn("[SmartRouting] Failed to resolve model from DB settings: {}", e.getMessage());
+            log.warn("[SmartRouting] Failed to resolve model via candidateChain(requiresTools={}): {}", requiresTools, e.getMessage());
         }
         return null;
     }
 
     public StreamingChatModel getModelByProviderAndName(String provider, String modelName, String type) {
-        if (modelName == null || modelName.isBlank() || isRetiredModel(modelName)) {
-            if (isRetiredModel(modelName)) {
-                log.warn("[SmartRouting] Refusing to resolve retired model: provider={}, model={}", provider, modelName);
+        String normalizedProvider = CopilotModelPolicy.normalizeProvider(provider);
+        String normalizedModel = CopilotModelPolicy.normalizeModel(modelName);
+        if (normalizedModel.isEmpty() || isRetiredModel(normalizedModel)) {
+            if (isRetiredModel(normalizedModel)) {
+                log.warn("[SmartRouting] Refusing to resolve retired model: provider={}, model={}", normalizedProvider, normalizedModel);
             }
             return null;
         }
-        StreamingChatModel dynamicModel = aiModelConfig.getOrCreateDynamicModel(provider, modelName, type);
+        if (!CopilotModelPolicy.isSupportedProvider(normalizedProvider)) {
+            log.warn("[SmartRouting] Refusing to resolve unsupported provider: provider={}, model={}", normalizedProvider, normalizedModel);
+            return null;
+        }
+        StreamingChatModel dynamicModel = aiModelConfig.getOrCreateDynamicModel(normalizedProvider, normalizedModel, type);
         if (dynamicModel != null) {
             return dynamicModel;
         }
-        if ("GEMINI".equals(provider)) {
-            if (modelName.equals(geminiModelName)) return geminiPrimaryModel;
-            if (modelName.equals(geminiFallback1ModelName)) return geminiFallback1Model;
-            if (modelName.equals(geminiFallback2ModelName)) return geminiFallback2Model;
-            if (modelName.equals(geminiFallback3ModelName)) return geminiFallback3Model;
-            if (modelName.equals(geminiFallback4ModelName)) return geminiFallback4Model;
-            if (modelName.equals(geminiFallback5ModelName)) return geminiFallback5Model;
-            if (modelName.equals(geminiFallback6ModelName)) return geminiFallback6Model;
-            if (modelName.equals(geminiFallback7ModelName)) return geminiFallback7Model;
-            return geminiPrimaryModel;
-        }
-        if ("GROQ".equals(provider)) {
-            if (modelName.equals(groqReasoningModelName)) {
-                return ("text".equalsIgnoreCase(type) || type.endsWith("text")) ? groqOssReasoningTextModel : groqOssReasoningModel;
+        boolean isTextType = type != null && ("text".equalsIgnoreCase(type) || type.endsWith("text"));
+        if ("GEMINI".equals(normalizedProvider)) {
+            if (normalizedModel.equals(geminiModelName)) return geminiPrimaryModel;
+            if (normalizedModel.equals(geminiFallback1ModelName)) return geminiFallback1Model;
+            if (normalizedModel.equals(geminiFallback2ModelName)) return geminiFallback2Model;
+            if (normalizedModel.equals(geminiFallback3ModelName)) return geminiFallback3Model;
+            if (normalizedModel.equals(geminiFallback4ModelName)) return geminiFallback4Model;
+            if (normalizedModel.equals(geminiFallback5ModelName)) return geminiFallback5Model;
+            if (normalizedModel.equals(geminiFallback6ModelName)) return geminiFallback6Model;
+            if (normalizedModel.equals(geminiFallback7ModelName)) return geminiFallback7Model;
+        } else if ("GROQ".equals(normalizedProvider)) {
+            if (normalizedModel.equals(groqReasoningModelName)) {
+                return isTextType ? groqOssReasoningTextModel : groqOssReasoningModel;
             }
-            if (modelName.equals(groqReasoningFallback1ModelName)) {
-                return ("text".equalsIgnoreCase(type) || type.endsWith("text")) ? groqOssReasoningFallback1TextModel : groqOssReasoningFallback1Model;
+            if (normalizedModel.equals(groqReasoningFallback1ModelName)) {
+                return isTextType ? groqOssReasoningFallback1TextModel : groqOssReasoningFallback1Model;
             }
-            return ("text".equalsIgnoreCase(type) || type.endsWith("text")) ? groqOssReasoningTextModel : groqOssReasoningModel;
-        }
-        if ("OPENROUTER".equals(provider)) {
-            if (modelName.equals(openRouterReasoningModelName)) {
-                return ("text".equalsIgnoreCase(type) || type.endsWith("text")) ? openRouterReasoningTextModel : openRouterReasoningModel;
+        } else if ("OPENROUTER".equals(normalizedProvider)) {
+            if (normalizedModel.equals(openRouterReasoningModelName)) {
+                return isTextType ? openRouterReasoningTextModel : openRouterReasoningModel;
             }
-            if (modelName.equals(openRouterReasoningFallback1ModelName)) return openRouterReasoningFallback1Model;
-            if (modelName.equals(openRouterReasoningFallback2ModelName)) return openRouterReasoningFallback2Model;
-            if (modelName.equals(openRouterReasoningFallback3ModelName)) return openRouterReasoningFallback3Model;
-            if (modelName.equals(openRouterReasoningFallback4ModelName)) return openRouterReasoningFallback4Model;
-            if (modelName.equals(openRouterReasoningFallback5ModelName)) return openRouterReasoningFallback5Model;
-            if (modelName.equals(openRouterReasoningFallback6ModelName)) return openRouterReasoningFallback6Model;
-            if (modelName.equals(openRouterReasoningFallback7ModelName)) return openRouterReasoningFallback7Model;
-            if (modelName.equals(openRouterReasoningFallback8ModelName)) return openRouterReasoningFallback8Model;
-            if (modelName.equals(openRouterReasoningFallback9ModelName)) return openRouterReasoningFallback9Model;
-            if (modelName.equals(openRouterReasoningFallback10ModelName)) return openRouterReasoningFallback10Model;
-            return ("text".equalsIgnoreCase(type) || type.endsWith("text")) ? openRouterReasoningTextModel : openRouterReasoningModel;
+            if (normalizedModel.equals(openRouterReasoningFallback1ModelName)) return openRouterReasoningFallback1Model;
+            if (normalizedModel.equals(openRouterReasoningFallback2ModelName)) return openRouterReasoningFallback2Model;
+            if (normalizedModel.equals(openRouterReasoningFallback3ModelName)) return openRouterReasoningFallback3Model;
+            if (normalizedModel.equals(openRouterReasoningFallback4ModelName)) return openRouterReasoningFallback4Model;
+            if (normalizedModel.equals(openRouterReasoningFallback5ModelName)) return openRouterReasoningFallback5Model;
+            if (normalizedModel.equals(openRouterReasoningFallback6ModelName)) return openRouterReasoningFallback6Model;
+            if (normalizedModel.equals(openRouterReasoningFallback7ModelName)) return openRouterReasoningFallback7Model;
+            if (normalizedModel.equals(openRouterReasoningFallback8ModelName)) return openRouterReasoningFallback8Model;
+            if (normalizedModel.equals(openRouterReasoningFallback9ModelName)) return openRouterReasoningFallback9Model;
+            if (normalizedModel.equals(openRouterReasoningFallback10ModelName)) return openRouterReasoningFallback10Model;
         }
+        log.warn("[SmartRouting] No matching model bean or dynamic instance for provider={} model={} type={}",
+                normalizedProvider, normalizedModel, type);
         return null;
     }
 
     public StreamingChatModel getFallbackModel() {
-        StreamingChatModel resolved = resolveModelByPriority("fallback");
-        if (resolved != null) return resolved;
-        if (openRouterEnabled && openRouterReasoningModel != null) {
-            return openRouterReasoningModel;
-        }
-        if (groqEnabled && groqOssReasoningModel != null) {
-            return groqOssReasoningModel;
-        }
-        return geminiPrimaryModel;
+        return resolveModelByPriority("fallback");
     }
 
     public StreamingChatModel getPrimaryModel() {
-        StreamingChatModel resolved = resolveModelByPriority("primary");
-        if (resolved != null) return resolved;
-        return geminiPrimaryModel;
+        return resolveModelByPriority("primary");
     }
 
     public StreamingChatModel getReasoningModel() {
-        StreamingChatModel resolved = resolveModelByPriority("reasoning");
-        if (resolved != null) return resolved;
-        if (groqEnabled && groqOssReasoningModel != null) {
-            return groqOssReasoningModel;
-        }
-        return geminiPrimaryModel;
+        return resolveModelByPriority("reasoning");
     }
 
     public StreamingChatModel getReasoningTextModel() {
-        StreamingChatModel resolved = resolveModelByPriority("reasoning_text");
-        if (resolved != null) return resolved;
-        if (groqEnabled && groqOssReasoningTextModel != null) {
-            return groqOssReasoningTextModel;
-        }
-        return geminiPrimaryModel;
+        return resolveModelByPriority("reasoning_text");
     }
 
     public StreamingChatModel getFallbackTextModel() {
-        StreamingChatModel resolved = resolveModelByPriority("fallback_text");
-        if (resolved != null) return resolved;
-        if (openRouterEnabled && openRouterReasoningFallback1Model != null) {
-            return openRouterReasoningFallback1Model;
-        }
-        if (groqEnabled && groqOssReasoningTextModel != null) {
-            return groqOssReasoningTextModel;
-        }
-        return geminiPrimaryModel;
+        return resolveModelByPriority("fallback_text");
     }
 
     public StreamingChatModel getTextModel(String modelName) {
@@ -864,18 +825,121 @@ public class SmartRoutingService {
                          .replace("gan day", "ganday");
     }
 
-    public boolean isWriteIntent(String normalizedMsg) {
-        if (normalizedMsg == null || normalizedMsg.isBlank()) {
+    // Literal quoted payload segments ("...", '...', “...”, ‘...’, `...`).
+    // Single-quote branch excludes standalone contractions like "don't" while allowing
+    // internal apostrophes inside quoted titles (e.g. 'Don't delete customer data').
+    private static final java.util.regex.Pattern QUOTED_PAYLOAD_PATTERN = java.util.regex.Pattern.compile(
+            "\"[^\"\\r\\n]{1,300}\""
+                    + "|\\u201c[^\\u201d\\r\\n]{1,300}\\u201d"
+                    + "|\\u2018[^\\u2019\\r\\n]{1,300}\\u2019"
+                    + "|`[^`\\r\\n]{1,300}`"
+                    + "|(?<![\\p{L}\\p{N}])'(?:[^'\\r\\n]|(?<=[\\p{L}\\p{N}])'(?=[\\p{L}\\p{N}])){1,300}'(?![\\p{L}\\p{N}])");
+
+    public String stripQuotedPayloads(String text) {
+        if (text == null || text.isBlank()) {
+            return "";
+        }
+        return QUOTED_PAYLOAD_PATTERN.matcher(text).replaceAll(" ");
+    }
+
+    /**
+     * Separates the outer request intent from paired quoted payload literals before applying
+     * question, negation, and inquiry guards. Unquoted trailing text is intentionally preserved
+     * (never truncated after words like "tên"/"title") so outer questions ("... như thế nào?")
+     * and mixed negations ("... nhưng đừng xóa ...") remain visible. Callers must pass raw text
+     * to retain quote boundaries; unquoted or lossy pre-normalized inputs containing guard words
+     * fail closed (read-only / ask for clarification).
+     */
+    public String extractOuterIntentFrame(String message) {
+        if (message == null || message.isBlank()) {
+            return "";
+        }
+        return normalize(stripQuotedPayloads(message));
+    }
+
+    private static final java.util.regex.Pattern NEGATED_WRITE_PATTERN = java.util.regex.Pattern.compile(
+            "\\b(dung|khong|khong duoc|khong can|khong nen|chua can|chua muon|chua nen|do not|don t|never)\\s+(?:[a-z0-9]+\\s+){0,2}"
+                    + "(tao|lap|them|xoa|sua|cap nhat|chinh sua|doi|gan|giao|phan cong|nop|gui duyet|rut|huy|duyet|cham diem|mo lai|danh gia|create|add|delete|remove|update|patch|assign|submit|withdraw|review|reopen|supersede|schedule|confirm|archive|restore)\\b");
+
+    // Direct, yes/no, permission, or WH-questions on the outer intent stay read-only
+    // (e.g. "Tạo task như thế nào?", "JWT là gì?", "Xóa dự án này được không?", "Khi nào sprint 2 bắt đầu?").
+    private static final java.util.regex.Pattern QUESTION_INTENT_PATTERN = java.util.regex.Pattern.compile(
+            "\\b(nhu the nao|la gi|can nhung gi|co nen|lam sao|khi nao|bao gio|o dau|tai sao|vi sao|duoc khong|co sao khong)\\b"
+                    + "|\\b(co the|co bi|co mat)\\b.+\\bkhong\\b"
+                    + "|\\bda\\b.+\\bchua\\b"
+                    + "|\\b(cho ai|cua ai|chua)\\s*$"
+                    + "|^(?:ai\\s+(?:da|duoc|se|dang|la)|(?:xem\\s+)?lich su|du an nao|task nao|sprint nao|nhiem vu nao"
+                    + "|can i|could i|may i|should i|would it|is it possible|do i need|have .+ been|has .+ been|did |when (?:does|do|did|will)|who (?:is|was|has|did))\\b");
+
+    // Read-only past-participle list/status filters (e.g. "Xem các task đã hoàn thành", "Danh sách task đã xóa").
+    private static final java.util.regex.Pattern READ_ONLY_PAST_FILTER_PATTERN = java.util.regex.Pattern.compile(
+            "\\b(xem|liet ke|tim|hien thi|danh sach|cac|nhung)\\s+(?:[a-z0-9]+\\s+){0,4}da\\s+(hoan thanh|xoa|giao|phan cong|luu tru|nop|duyet|bat dau|dong)\\b");
+
+    // Mixed command + trailing explanation/guide clause stays fail-closed (e.g. "Tạo task 1 và giải thích quy trình").
+    private static final java.util.regex.Pattern MIXED_CONJUNCTION_INQUIRY_PATTERN = java.util.regex.Pattern.compile(
+            "\\b(va|nhung|hoac)\\s+(?:cho\\s+)?(giai thich|huong dan|cho vi du|vi du)\\b");
+
+    // Inquiry/guide/example framing that vetoes write intent when it precedes the command in the outer intent frame.
+    private static final java.util.regex.Pattern INQUIRY_FRAME_PATTERN = java.util.regex.Pattern.compile(
+            "\\b(cho vi du|vi du|giai thich|huong dan|quy trinh|cach)\\b");
+
+    private static final java.util.regex.Pattern ACTION_ENTITY_WRITE_PATTERN = java.util.regex.Pattern.compile(
+            "\\b(tao|lap|khoi tao|them|create|add|xoa|go bo|delete|remove|sua|chinh sua|cap nhat|doi|thay doi|update|patch|edit|rename|archive|luu tru|restore|khoi phuc|tham gia|join|roi khoi|leave|di chuyen|nop|gui duyet|rut|huy nop|duyet|cham diem|mo lai|self attest)\\b"
+                    + "(?:\\s+[a-z0-9]+){0,5}\\s+"
+                    + "\\b(project|du an|task|cong viec|nhiem vu|subtask|sprint|chu ky|comment|binh luan|label|skill|ky nang|member|thanh vien|role|vai tro|quyen|kanban|cot|meeting|cuoc hop|lich hop|bai nop|submission|evaluation|danh gia)\\b");
+
+    // Multi-word domain actions where classifier/object tokens sit between the verb and status/target.
+    private static final java.util.regex.Pattern FLEXIBLE_DOMAIN_WRITE_PATTERN = java.util.regex.Pattern.compile(
+            "\\bdanh dau\\b(?:\\s+[a-z0-9]+){0,4}\\s+\\bda doc\\b"
+                    + "|\\b(gui|dang)\\s+thong bao\\b"
+                    + "|\\bthong bao\\s+(?:len|cho nhom|vao nhom|len kenh)\\b");
+
+    // Matches a grammatical question mark (? followed by whitespace or end of string),
+    // ignoring URL query parameters like "https://example.com/doc?id=1".
+    private static final java.util.regex.Pattern OUTER_QUESTION_MARK_PATTERN = java.util.regex.Pattern.compile("\\?(?:\\s|$)");
+
+    public boolean isWriteIntent(String message) {
+        if (message == null || message.isBlank()) {
+            return false;
+        }
+        String outerRaw = stripQuotedPayloads(message);
+        // An explicit question mark outside quoted payloads signals a question/confirmation request, not a direct write.
+        if (OUTER_QUESTION_MARK_PATTERN.matcher(outerRaw).find()) {
+            return false;
+        }
+        String intentFrame = normalize(outerRaw);
+        if (intentFrame.isBlank()) {
             return false;
         }
 
         // Exclude read-only queries with unassigned context from being classified as write intent
-        if (normalizedMsg.contains("chua duoc giao") || normalizedMsg.contains("chua giao")
-                || normalizedMsg.contains("chua duoc phan cong") || normalizedMsg.contains("chua phan cong")
-                || normalizedMsg.contains("chua duoc gan") || normalizedMsg.contains("chua gan")
-                || normalizedMsg.contains("ai chua") || normalizedMsg.contains("chua ai")
-                || normalizedMsg.contains("khong duoc giao") || normalizedMsg.contains("khong giao")) {
+        if (intentFrame.contains("chua duoc giao") || intentFrame.contains("chua giao")
+                || intentFrame.contains("chua duoc phan cong") || intentFrame.contains("chua phan cong")
+                || intentFrame.contains("chua duoc gan") || intentFrame.contains("chua gan")
+                || intentFrame.contains("ai chua") || intentFrame.contains("chua ai")
+                || intentFrame.contains("khong duoc giao") || intentFrame.contains("khong giao")) {
             return false;
+        }
+
+        // Apply negation, question, past-participle filter, and mixed-inquiry guards strictly to the outer intent frame.
+        if (NEGATED_WRITE_PATTERN.matcher(intentFrame).find()
+                || QUESTION_INTENT_PATTERN.matcher(intentFrame).find()
+                || READ_ONLY_PAST_FILTER_PATTERN.matcher(intentFrame).find()
+                || MIXED_CONJUNCTION_INQUIRY_PATTERN.matcher(intentFrame).find()) {
+            return false;
+        }
+
+        java.util.regex.Matcher inquiryMatcher = INQUIRY_FRAME_PATTERN.matcher(intentFrame);
+        int inquiryStart = inquiryMatcher.find() ? inquiryMatcher.start() : -1;
+
+        java.util.regex.Matcher actionEntityMatcher = ACTION_ENTITY_WRITE_PATTERN.matcher(intentFrame);
+        if (actionEntityMatcher.find()) {
+            return inquiryStart < 0 || actionEntityMatcher.start() < inquiryStart;
+        }
+
+        java.util.regex.Matcher flexibleDomainMatcher = FLEXIBLE_DOMAIN_WRITE_PATTERN.matcher(intentFrame);
+        if (flexibleDomainMatcher.find()) {
+            return inquiryStart < 0 || flexibleDomainMatcher.start() < inquiryStart;
         }
 
         List<String> writeKeywords = List.of(
@@ -886,31 +950,28 @@ public class SmartRoutingService {
             "them moi", "them du an", "them task", "them sprint", "them comment", "them binh luan", "them ky nang", "them skill", "them member", "them thanh vien", "them vao",
             "them mot", "them con", "them subtask",
             "create", "add", "post", "viet comment", "viet binh luan", "viet mo ta",
-            "cap nhat", "chinh sua", "sua task", "sua du an", "sua sprint", "sua comment", "sua binh luan", "sua skill", "sua ky nang", "sua lai",
+            "cap nhat", "chinh sua", "sua task", "sua du an", "sua sprint", "sua comment", "sua binh luan", "sua skill", "sua ky nang", "sua lai", "sua danh gia",
             "doi ten", "doi mo ta", "doi han", "doi deadline", "doi level", "doi vai tro", "doi trang thai", "thay doi deadline", "thay doi han", "thay doi trang thai",
             "update", "patch", "change",
-            "xoa task", "xoa du an", "xoa sprint", "xoa comment", "xoa binh luan", "xoa ky nang", "xoa skill", "xoa member", "xoa thanh vien", "xoa bo", "delete", "remove", "archive", "restore",
+            "xoa task", "xoa du an", "xoa sprint", "xoa comment", "xoa binh luan", "xoa ky nang", "xoa skill", "xoa member", "xoa thanh vien", "xoa bo", "delete", "remove", "archive", "luu tru du an", "luu tru project", "restore", "tham gia du an", "roi khoi du an",
             "gan cho", "gan luon", "gan task", "gan toi", "gan member", "gan vao", "assign", "reassign",
             "gan admin", "gan user", "gan nhan vien", "gan nguoi", "gan ban", "gan minh", "gan tui", "gan cau",
             "giao cho", "giao task", "giao viec", "giao luon", "giao du an", "giao sprint", "giao nguoi", "giao admin", "giao user", "giao member", "giao thanh vien", "giao tui", "giao minh", "giao ban", "giao ho", "giao gium", "giao giup", "phan cong",
-            "complete", "start", "close", "move", "chuyen sang", "chuyen task", "chuyen trang thai", "bat dau", "hoan thanh",
+            "complete", "start", "close", "move", "di chuyen task", "chuyen sang", "chuyen task", "chuyen trang thai", "bat dau", "hoan thanh",
             "dua vao sprint", "dua task", "dua project", "dua sprint", "dua member", "dua thanh vien", "dua comment", "dua binh luan",
             "chuyen cot", "chuyen du an", "chuyen vao",
             "danh dau doc", "doc het thong bao", "doc tat ca thong bao", "doc het", "doc tat ca", "mark read", "mark as read", "read all",
+            "gui thong bao", "dang thong bao", "broadcast", "announcement", "gui len kenh", "gui vao nhom",
             "tang level", "tang skill", "tang ky nang", "tang cap", "tang len", "giam level", "giam skill", "giam ky nang", "giam cap", "giam di", "giam xuong", "nang level", "nang skill", "nang ky nang", "nang cap", "nang len", "ha level", "ha skill", "ha ky nang", "ha cap", "ha xuong",
-            "confirm", "xac nhan", "huy bo", "cancel"
+            "confirm", "xac nhan", "huy bo", "cancel",
+            "nop bai", "nop task", "gui duyet", "submit", "withdraw", "rut lai", "rut bai nop", "huy nop",
+            "reopen", "mo lai", "supersede", "duyet task", "duyet bai", "review task", "self attest", "cham diem task"
         );
         for (String kw : writeKeywords) {
-            if (normalizedMsg.contains(kw)) {
-                return true;
-            }
-        }
-        
-        List<String> singleWriteWords = List.of(
-            "confirm", "cancel", "delete", "remove", "create", "add", "patch", "update"
-        );
-        for (String word : singleWriteWords) {
-            if (normalizedMsg.matches(".*\\b" + word + "\\b.*")) {
+            java.util.regex.Matcher kwMatcher = java.util.regex.Pattern
+                    .compile("\\b" + java.util.regex.Pattern.quote(kw) + "\\b")
+                    .matcher(intentFrame);
+            if (kwMatcher.find() && (inquiryStart < 0 || kwMatcher.start() < inquiryStart)) {
                 return true;
             }
         }
