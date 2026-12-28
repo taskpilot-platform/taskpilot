@@ -162,7 +162,8 @@ class DocumentJobPollerAndEndToEndTest {
         float[] v2 = new float[768];
         v1[0] = 0.8f;
         v2[0] = 0.9f;
-        when(embeddingGateway.embedForIngestion(List.of("Chunk 1: RAG Architecture", "Chunk 2: pgvector HNSW")))
+        when(embeddingGateway.embedForIngestion(List.of(
+                "title: requirements | text: Chunk 1: RAG Architecture", "title: requirements | text: Chunk 2: pgvector HNSW")))
                 .thenReturn(List.of(v1, v2));
 
         when(stagingRepository.updateEmbeddingsFenced(eq(77L), eq(1), anyList(), anyList())).thenReturn(2);
