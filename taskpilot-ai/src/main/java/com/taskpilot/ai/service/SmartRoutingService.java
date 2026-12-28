@@ -333,11 +333,12 @@ public class SmartRoutingService {
     }
 
     public RoutingDecision route(String userMessage, String contextHistory) {
-        String normalized = normalize(userMessage);
+        String outerUserMessage = stripQuotedPayloads(userMessage);
+        String normalized = normalize(outerUserMessage);
         String normalizedContext = normalize(contextHistory);
         boolean directAssignmentExecution = isDirectAssignmentExecution(normalized, normalizedContext);
         boolean pendingActionConfirmation = isPendingActionConfirmation(userMessage, normalized);
-        boolean requiresAHP = directAssignmentExecution || pendingActionConfirmation ? false : resolveRequiresAHP(userMessage);
+        boolean requiresAHP = directAssignmentExecution || pendingActionConfirmation ? false : resolveRequiresAHP(outerUserMessage);
 
         int estimatedTokens = tokenEstimationUtil.estimateTotal(userMessage, contextHistory);
         log.info("[SmartRouting] Route requested. groqEnabled={}, groqOssReasoningModel={}, groqOssReasoningTextModel={}, openRouterEnabled={}, requiresAHP={}, tokens: {}",
@@ -353,7 +354,7 @@ public class SmartRoutingService {
         ));
 
         boolean likelyNeedsTools = pendingActionConfirmation || directAssignmentExecution || hasExecutionVerb
-                || detectScopes(userMessage).contains(ToolScope.KNOWLEDGE)
+                || detectScopes(outerUserMessage).contains(ToolScope.KNOWLEDGE)
                 || containsAny(normalized, splitKeywords(toolKeywordsRaw));
         boolean heavyContext = estimatedTokens > tokenThreshold;
 
@@ -390,7 +391,7 @@ public class SmartRoutingService {
 
     public Set<ToolScope> detectScopes(String message) {
         Set<ToolScope> scopes = EnumSet.noneOf(ToolScope.class);
-        String normalized = normalize(message);
+        String normalized = normalize(stripQuotedPayloads(message));
         
         if (containsAny(normalized, List.of("task", "cong viec", "cong việc", "tao task", "tao cong viec", "status", "nhiem vu"))) scopes.add(ToolScope.TASK);
         if (containsAny(normalized, List.of("sprint", "chu ky"))) scopes.add(ToolScope.SPRINT);
@@ -823,23 +824,15 @@ public class SmartRoutingService {
                          .replace("gan day", "ganday");
     }
 
-    // Literal quoted payload segments ("...", '...', “...”, ‘...’, `...`);
-    // single-quote branch excludes contractions like "don't" via negative lookbehind.
+    // Literal quoted payload segments ("...", '...', “...”, ‘...’, `...`).
+    // Single-quote branch excludes standalone contractions like "don't" while allowing
+    // internal apostrophes inside quoted titles (e.g. 'Don't delete customer data').
     private static final java.util.regex.Pattern QUOTED_PAYLOAD_PATTERN = java.util.regex.Pattern.compile(
             "\"[^\"\\r\\n]{1,300}\""
                     + "|\\u201c[^\\u201d\\r\\n]{1,300}\\u201d"
                     + "|\\u2018[^\\u2019\\r\\n]{1,300}\\u2019"
                     + "|`[^`\\r\\n]{1,300}`"
-                    + "|(?<![\\p{L}\\p{N}])'[^'\\r\\n]{1,300}'");
-
-    // Explicit command + unquoted title/payload delimiter boundary (used when input has no quotes or was pre-normalized).
-    // Preserves any leading prefix before the command so outer negation/inquiry framing still vetoes.
-    private static final java.util.regex.Pattern COMMAND_PAYLOAD_DELIMITER_PATTERN = java.util.regex.Pattern.compile(
-            "(\\b(?:tao|lap|khoi tao|them|create|add|sua|chinh sua|cap nhat|doi ten|rename|update|patch)\\b"
-                    + "(?:\\s+[a-z0-9]+){0,5}\\s+"
-                    + "\\b(?:project|du an|task|cong viec|nhiem vu|subtask|sprint|chu ky|comment|binh luan|label|skill|ky nang|meeting|cuoc hop)\\b"
-                    + "(?:\\s+[0-9]+)?)"
-                    + "\\s+(?:ten(?:\\s+la)?|tieu de(?:\\s+la)?|title|mo ta|description|noi dung|thanh|to)\\b.*$");
+                    + "|(?<![\\p{L}\\p{N}])'(?:[^'\\r\\n]|(?<=[\\p{L}\\p{N}])'(?=[\\p{L}\\p{N}])){1,300}'(?![\\p{L}\\p{N}])");
 
     public String stripQuotedPayloads(String text) {
         if (text == null || text.isBlank()) {
@@ -849,23 +842,18 @@ public class SmartRoutingService {
     }
 
     /**
-     * Separates the outer request intent from quoted or delimiter-introduced title/content payloads
-     * before applying question, negation, and inquiry guards.
+     * Separates the outer request intent from paired quoted payload literals before applying
+     * question, negation, and inquiry guards. Unquoted trailing text is intentionally preserved
+     * (never truncated after words like "tên"/"title") so outer questions ("... như thế nào?")
+     * and mixed negations ("... nhưng đừng xóa ...") remain visible. Callers must pass raw text
+     * to retain quote boundaries; unquoted or lossy pre-normalized inputs containing guard words
+     * fail closed (read-only / ask for clarification).
      */
     public String extractOuterIntentFrame(String message) {
         if (message == null || message.isBlank()) {
             return "";
         }
-        String withoutQuotes = stripQuotedPayloads(message);
-        boolean strippedQuotedPayload = !withoutQuotes.equals(message);
-        String normalized = normalize(withoutQuotes);
-        if (!strippedQuotedPayload) {
-            java.util.regex.Matcher delimiterMatcher = COMMAND_PAYLOAD_DELIMITER_PATTERN.matcher(normalized);
-            if (delimiterMatcher.find()) {
-                return normalized.substring(0, delimiterMatcher.end(1)).trim();
-            }
-        }
-        return normalized;
+        return normalize(stripQuotedPayloads(message));
     }
 
     private static final java.util.regex.Pattern NEGATED_WRITE_PATTERN = java.util.regex.Pattern.compile(

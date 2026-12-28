@@ -161,14 +161,13 @@ class ToolRegistryParityTest {
             assertThat(routing.isWriteIntent(phrase))
                     .as("isWriteIntent(raw) should be true for: %s", phrase)
                     .isTrue();
-            assertThat(routing.isWriteIntent(routing.normalize(phrase)))
-                    .as("isWriteIntent(normalized) should be true for: %s", phrase)
-                    .isTrue();
             for (boolean expanded : List.of(false, true)) {
                 List<String> selected = registry.selectToolNames(phrase, expanded ? 40 : 30, expanded);
                 assertThat(selected)
                         .as("selectToolNames(%s, expanded=%s) should include %s", phrase, expanded, expectedTool)
                         .contains(expectedTool);
+                assertThat(selected.size()).isLessThanOrEqualTo(
+                        expanded ? ToolSelectionPolicy.EXPANDED_MAX_TOOLS : ToolSelectionPolicy.DEFAULT_MAX_TOOLS);
                 // Confirmation/cancel controls must always remain available for HITL safety.
                 assertThat(selected).contains("confirmPendingAction", "cancelPendingAction");
             }
@@ -178,25 +177,22 @@ class ToolRegistryParityTest {
     @ParameterizedTest(name = "[{index}] {0} -> {1}")
     @CsvSource(delimiter = '|', value = {
             "Tạo task tên 'JWT là gì' trong dự án 1 | createTask",
+            "Tạo task tên \"JWT là gì\" trong dự án 1 | createTask",
             "Tạo task tên 'Không xóa dữ liệu khách hàng' trong dự án 1 | createTask",
             "Tạo task tên 'Hướng dẫn tạo tài khoản' trong dự án 1 | createTask",
             "Tạo task tên 'Tạo task như thế nào?' trong dự án 1 | createTask",
+            "Tạo task tên 'Don't delete customer data' trong dự án 1 | createTask",
             "Tạo dự án tên 'Có nên xóa dự án không?' | createProject",
             "Đổi tên task 5 thành 'JWT là gì' | patchTask",
             "Đổi tên task 5 thành 'Không xóa dữ liệu khách hàng' | patchTask",
-            "Đổi tên dự án 1 thành 'Hướng dẫn tạo tài khoản' | patchProject",
-            "Tạo task tên JWT là gì trong dự án 1 | createTask",
-            "Tạo task tên Không xóa dữ liệu khách hàng trong dự án 1 | createTask"
+            "Đổi tên dự án 1 thành 'Hướng dẫn tạo tài khoản' | patchProject"
     })
-    void guardWordsInsideCommandTitleOrPayloadDoNotVetoCreateOrRenameIntent(String phrase, String expectedTool) {
+    void guardWordsInsideQuotedCommandTitleDoNotVetoCreateOrRenameIntent(String phrase, String expectedTool) {
         ToolCallingRegistryService registry = createRegistryWithRealRouting();
         SmartRoutingService routing = (SmartRoutingService) ReflectionTestUtils.getField(registry, "smartRoutingService");
 
         assertThat(routing.isWriteIntent(phrase))
-                .as("isWriteIntent(raw) should be true for: %s", phrase)
-                .isTrue();
-        assertThat(routing.isWriteIntent(routing.normalize(phrase)))
-                .as("isWriteIntent(normalized) should be true for: %s", phrase)
+                .as("isWriteIntent(raw) should be true for quoted title command: %s", phrase)
                 .isTrue();
 
         for (boolean expanded : List.of(false, true)) {
@@ -205,6 +201,58 @@ class ToolRegistryParityTest {
                     .as("selectToolNames(%s, expanded=%s) should include %s", phrase, expanded, expectedTool)
                     .contains(expectedTool)
                     .contains("confirmPendingAction", "cancelPendingAction");
+            assertThat(selected.size()).isLessThanOrEqualTo(
+                    expanded ? ToolSelectionPolicy.EXPANDED_MAX_TOOLS : ToolSelectionPolicy.DEFAULT_MAX_TOOLS);
+        }
+    }
+
+    @Test
+    void quotedTitleKeywordsDoNotPolluteScopeDetectionOrPushWrongMutationTools() {
+        ToolCallingRegistryService registry = createRegistryWithRealRouting();
+        SmartRoutingService routing = (SmartRoutingService) ReflectionTestUtils.getField(registry, "smartRoutingService");
+
+        String phrase = "Tạo task tên 'Không xóa file họp sprint và tài liệu' trong dự án 1";
+        assertThat(routing.detectScopes(phrase))
+                .containsExactlyInAnyOrder(ToolScope.TASK, ToolScope.PROJECT);
+        assertThat(routing.isWriteIntent(phrase)).isTrue();
+
+        for (boolean expanded : List.of(false, true)) {
+            List<String> selected = registry.selectToolNames(phrase, expanded ? 40 : 30, expanded);
+            assertThat(selected)
+                    .contains("createTask", "confirmPendingAction", "cancelPendingAction")
+                    .doesNotContain("scheduleMeeting", "searchProjectKnowledge", "deleteTask", "deleteProject");
+        }
+    }
+
+    @Test
+    void unquotedOrLossyNormalizedAmbiguousGuardWordsFailClosed() {
+        ToolCallingRegistryService registry = createRegistryWithRealRouting();
+        SmartRoutingService routing = (SmartRoutingService) ReflectionTestUtils.getField(registry, "smartRoutingService");
+
+        // Unquoted or pre-normalized inputs that lost quote boundaries cannot safely distinguish
+        // a literal title from an outer question/negation, so they must fail closed (read-only / ask to clarify).
+        List<String> ambiguousCases = List.of(
+                "Tạo task tên JWT là gì trong dự án 1",
+                "Tạo task tên Không xóa dữ liệu khách hàng trong dự án 1",
+                routing.normalize("Tạo task tên 'demo' như thế nào?"),
+                routing.normalize("Tạo task tên 'demo' nhưng đừng xóa dự án"),
+                routing.normalize("Tạo task tên 'JWT là gì' trong dự án 1")
+        );
+
+        Set<String> disallowedMutations = MUTATION_TOOLS.stream()
+                .filter(name -> !name.equals("confirmPendingAction") && !name.equals("cancelPendingAction"))
+                .collect(java.util.stream.Collectors.toSet());
+
+        for (String phrase : ambiguousCases) {
+            assertThat(routing.isWriteIntent(phrase))
+                    .as("Ambiguous/lossy input must fail closed: %s", phrase)
+                    .isFalse();
+            for (boolean expanded : List.of(false, true)) {
+                List<String> selected = registry.selectToolNames(phrase, expanded ? 40 : 30, expanded);
+                assertThat(selected)
+                        .as("Ambiguous/lossy input '%s' (expanded=%s) must not offer mutation tools", phrase, expanded)
+                        .doesNotContainAnyElementsOf(disallowedMutations);
+            }
         }
     }
 
@@ -238,6 +286,10 @@ class ToolRegistryParityTest {
                 "Có nên xóa dự án không?",
                 "Đừng tạo task",
                 "Don't delete project 1",
+                "Tạo task tên demo như thế nào?",
+                "Tạo task tên demo nhưng đừng xóa dự án",
+                "Tạo task tên 'demo' như thế nào?",
+                "Tạo task tên 'demo' nhưng đừng xóa dự án",
                 "Tạo task tên 'JWT là gì' như thế nào?",
                 "Đừng tạo task tên 'JWT là gì'",
                 "Tạo task tên 'JWT là gì' nhưng đừng xóa dự án",
@@ -245,16 +297,23 @@ class ToolRegistryParityTest {
                 "bạn nói rõ hướng dẫn xóa dự án"
         );
 
+        Set<String> disallowedMutations = MUTATION_TOOLS.stream()
+                .filter(name -> !name.equals("confirmPendingAction") && !name.equals("cancelPendingAction"))
+                .collect(java.util.stream.Collectors.toSet());
+
         for (String phrase : nonWriteCases) {
             assertThat(routing.isWriteIntent(phrase))
                     .as("isWriteIntent(raw) must stay false for: %s", phrase)
                     .isFalse();
-            List<String> selected = registry.selectToolNames(phrase, 30, false);
-            assertThat(selected)
-                    .as("non-write phrase '%s' must not offer destructive/workflow mutation tools", phrase)
-                    .doesNotContain("createProject", "deleteProject", "createProjectLabel", "deleteProjectLabel",
-                            "reviewTaskSubmission", "submitTaskWork", "withdrawTaskSubmission",
-                            "reopenTask", "supersedeTaskEvaluation", "scheduleMeeting");
+            for (boolean expanded : List.of(false, true)) {
+                List<String> selected = registry.selectToolNames(phrase, expanded ? 40 : 30, expanded);
+                assertThat(selected)
+                        .as("non-write phrase '%s' (expanded=%s) must not offer any mutation tool", phrase, expanded)
+                        .doesNotContainAnyElementsOf(disallowedMutations)
+                        .contains("confirmPendingAction", "cancelPendingAction");
+                assertThat(selected.size()).isLessThanOrEqualTo(
+                        expanded ? ToolSelectionPolicy.EXPANDED_MAX_TOOLS : ToolSelectionPolicy.DEFAULT_MAX_TOOLS);
+            }
         }
     }
 
