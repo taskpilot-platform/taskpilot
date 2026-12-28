@@ -827,13 +827,16 @@ public class SmartRoutingService {
             "\\b(dung|khong|khong duoc|khong can|khong nen|chua can|chua muon|chua nen|do not|don t|never)\\s+(?:[a-z0-9]+\\s+){0,2}"
                     + "(tao|lap|them|xoa|sua|cap nhat|chinh sua|doi|gan|giao|phan cong|nop|gui duyet|rut|huy|duyet|cham diem|mo lai|danh gia|create|add|delete|remove|update|patch|assign|submit|withdraw|review|reopen|supersede|schedule|confirm|archive|restore)\\b");
 
-    // Distinguish genuine inquiry/example/guide framing from titles/descriptions inside explicit commands
-    // (e.g. "Tạo task viết hướng dẫn cài đặt", "Tạo dự án Cách Mạng").
-    private static final java.util.regex.Pattern NON_MUTATION_INQUIRY_PATTERN = java.util.regex.Pattern.compile(
-            "(?:^|\\b(?:va|nhung|hoac|hay)\\s+)(?:cho\\s+(?:toi\\s+)?|hay\\s+cho\\s+)?(cho vi du|vi du|giai thich|huong dan|quy trinh|cach|lam sao|co nen)\\b"
-                    + "|\\b(nhu the nao|la gi|can nhung gi|co nen|lam sao)\\b"
-                    + "|\\b(vi du|giai thich|huong dan|quy trinh|cach|lam sao)\\s+(?:(?:toi|minh|ban|de|cho|ve|them|ro)\\s+){0,2}"
-                    + "(?:tao|lap|them|xoa|sua|cap nhat|chinh sua|doi|gan|giao|phan cong|nop|gui duyet|rut|huy|duyet|cham diem|mo lai|danh gia|create|add|delete|remove|update|patch|assign|submit|withdraw|review|reopen|supersede)\\b");
+    // Direct or hypothetical questions stay read-only regardless of position (e.g. "Tạo task như thế nào?").
+    private static final java.util.regex.Pattern QUESTION_INTENT_PATTERN = java.util.regex.Pattern.compile(
+            "\\b(nhu the nao|la gi|can nhung gi|co nen|lam sao)\\b");
+
+    // Inquiry/guide/example framing that vetoes write intent when it precedes the command
+    // (e.g. "Hướng dẫn tôi cách tạo tài khoản", "Cho ví dụ tạo task", "liệt kê task và giải thích cách xóa dự án"),
+    // without vetoing title/content words appearing after an explicit command
+    // (e.g. "Tạo task tên 'Hướng dẫn tạo tài khoản'", "Tạo task viết hướng dẫn cài đặt", "Tạo dự án Cách Mạng").
+    private static final java.util.regex.Pattern INQUIRY_FRAME_PATTERN = java.util.regex.Pattern.compile(
+            "\\b(cho vi du|vi du|giai thich|huong dan|quy trinh|cach)\\b");
 
     private static final java.util.regex.Pattern ACTION_ENTITY_WRITE_PATTERN = java.util.regex.Pattern.compile(
             "\\b(tao|lap|khoi tao|them|create|add|xoa|go bo|delete|remove|sua|chinh sua|cap nhat|doi|thay doi|update|patch|edit|rename|archive|restore|khoi phuc|nop|gui duyet|rut|huy nop|duyet|cham diem|mo lai|self attest)\\b"
@@ -854,14 +857,18 @@ public class SmartRoutingService {
             return false;
         }
 
-        // Exclude negated requests, examples, guides, explanations, and hypothetical questions.
+        // Exclude negated requests and direct/hypothetical questions unconditionally.
         if (NEGATED_WRITE_PATTERN.matcher(normalizedMsg).find()
-                || NON_MUTATION_INQUIRY_PATTERN.matcher(normalizedMsg).find()) {
+                || QUESTION_INTENT_PATTERN.matcher(normalizedMsg).find()) {
             return false;
         }
 
-        if (ACTION_ENTITY_WRITE_PATTERN.matcher(normalizedMsg).find()) {
-            return true;
+        java.util.regex.Matcher inquiryMatcher = INQUIRY_FRAME_PATTERN.matcher(normalizedMsg);
+        int inquiryStart = inquiryMatcher.find() ? inquiryMatcher.start() : -1;
+
+        java.util.regex.Matcher actionEntityMatcher = ACTION_ENTITY_WRITE_PATTERN.matcher(normalizedMsg);
+        if (actionEntityMatcher.find()) {
+            return inquiryStart < 0 || actionEntityMatcher.start() < inquiryStart;
         }
 
         List<String> writeKeywords = List.of(
@@ -889,7 +896,10 @@ public class SmartRoutingService {
             "reopen", "mo lai", "supersede", "duyet task", "duyet bai", "review task", "self attest", "cham diem task"
         );
         for (String kw : writeKeywords) {
-            if (java.util.regex.Pattern.compile("\\b" + java.util.regex.Pattern.quote(kw) + "\\b").matcher(normalizedMsg).find()) {
+            java.util.regex.Matcher kwMatcher = java.util.regex.Pattern
+                    .compile("\\b" + java.util.regex.Pattern.quote(kw) + "\\b")
+                    .matcher(normalizedMsg);
+            if (kwMatcher.find() && (inquiryStart < 0 || kwMatcher.start() < inquiryStart)) {
                 return true;
             }
         }

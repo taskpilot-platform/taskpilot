@@ -151,7 +151,8 @@ class ToolRegistryParityTest {
                 Map.entry("lập giùm tôi 1 cái project", "createProject"),
                 Map.entry("xóa cái dự án này đi", "deleteProject"),
                 Map.entry("Tạo task viết hướng dẫn cài đặt", "createTask"),
-                Map.entry("Tạo dự án Cách Mạng", "createProject")
+                Map.entry("Tạo dự án Cách Mạng", "createProject"),
+                Map.entry("Tạo task tên 'Hướng dẫn tạo tài khoản' trong dự án 1", "createTask")
         );
 
         positiveCases.forEach((phrase, expectedTool) -> {
@@ -190,7 +191,9 @@ class ToolRegistryParityTest {
                 "đừng tạo project, chỉ liệt kê danh sách dự án thôi",
                 "liệt kê task và giải thích cách xóa dự án",
                 "Hướng dẫn tôi cách tạo task",
+                "Hướng dẫn tôi cách tạo tài khoản",
                 "Cho ví dụ tạo dự án",
+                "Cho ví dụ tạo task",
                 "Tạo task như thế nào?",
                 "Đừng tạo task",
                 "tôi muốn hỏi cách tạo task",
