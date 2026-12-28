@@ -219,19 +219,24 @@ class P3AiAuthorizationIntegrationTest {
     }
 
     @Test
-    void recommendationRestAndToolRejectForeignProjectBeforeModel() throws Exception {
+    void recommendationRestAndToolRejectEveryoneButTheProjectManagerBeforeModel() throws Exception {
         var f = fixture();
         var other = fixture();
-        var denied = post("/api/v1/ai/auto-assign",
-                Map.of("projectId", f.project, "requiredSkills", List.of("Java"), "taskDifficulty", 5), other.jwt);
-        assertThat(denied.statusCode()).as(denied.body()).isEqualTo(403);
         var registry = context.getBean(ToolCallingRegistryService.class);
-        String result = ToolExecutionContext.callWith(
-                new ToolExecutionContext.Context(other.uid, other.sid, "recommend"),
-                () -> registry.execute(ToolExecutionRequest.builder().name("recommendAssignmentCandidates")
-                        .arguments("{\"projectId\":\"" + f.project + "\",\"skills\":\"Java\",\"difficulty\":\"5\"}")
-                        .build()));
-        assertThat(result).contains("not a member").doesNotContain("candidates");
+        // First pass: outsider. Second pass: the same person as an ordinary member (DEF-002).
+        for (String caller : List.of("outsider", "ordinary member")) {
+            var denied = post("/api/v1/ai/auto-assign",
+                    Map.of("projectId", f.project, "requiredSkills", List.of("Java"), "taskDifficulty", 5), other.jwt);
+            assertThat(denied.statusCode()).as(caller + ": " + denied.body()).isEqualTo(403);
+            String result = ToolExecutionContext.callWith(
+                    new ToolExecutionContext.Context(other.uid, other.sid, "recommend"),
+                    () -> registry.execute(ToolExecutionRequest.builder().name("recommendAssignmentCandidates")
+                            .arguments("{\"projectId\":\"" + f.project + "\",\"skills\":\"Java\",\"difficulty\":\"5\"}")
+                            .build()));
+            assertThat(result).as(caller).contains("Only Project Manager").doesNotContain("candidates");
+            jdbc.update("insert into project_members(project_id,user_id,role) values (?,?,'MEMBER') on conflict do nothing",
+                    f.project, other.uid);
+        }
     }
 
     @Test
