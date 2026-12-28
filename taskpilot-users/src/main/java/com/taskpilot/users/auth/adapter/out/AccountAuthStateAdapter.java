@@ -2,6 +2,7 @@ package com.taskpilot.users.auth.adapter.out;
 
 import com.taskpilot.contracts.user.dto.AccountAuthStateDto;
 import com.taskpilot.contracts.user.dto.SessionAuthStateDto;
+import com.taskpilot.contracts.user.dto.SessionWithAccountDto;
 import com.taskpilot.contracts.user.port.out.AccountAuthStatePort;
 import com.taskpilot.contracts.user.port.out.SessionAuthStatePort;
 import com.taskpilot.users.common.entity.UserEntity;
@@ -87,6 +88,16 @@ public class AccountAuthStateAdapter implements AccountAuthStatePort, SessionAut
         }
         return refreshTokenRepository.findBySessionId(sessionId)
                 .map(AccountAuthStateAdapter::toSessionDto);
+    }
+
+    /** Deliberately not transactional: one auto-commit SELECT needs no extra COMMIT round trip. */
+    @Override
+    public Optional<SessionWithAccountDto> findWithAccount(UUID sessionId) {
+        if (sessionId == null) {
+            return Optional.empty();
+        }
+        return refreshTokenRepository.findWithUserBySessionId(sessionId)
+                .map(session -> new SessionWithAccountDto(toSessionDto(session), toAccountDto(session.getUser())));
     }
 
     @Override
