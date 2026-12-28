@@ -90,7 +90,8 @@ DB_PASSWORD=YOUR_SUPABASE_DB_PASSWORD
 # ==============================================================================
 # 2. XÁC THỰC BẢO MẬT (JWT & AUTH)
 # ==============================================================================
-JWT_SECRET=d6f0f991aa2c94368d21776821a88fa305402cbf2cbcecbca0b5dee2f68094e4
+# Khóa ký JWT, mỗi môi trường một khóa riêng. Tạo bằng: openssl rand -hex 32. Không chép giá trị thật vào tài liệu.
+JWT_SECRET=<chuỗi ngẫu nhiên của môi trường này>
 JWT_EXPIRATION=86400000
 JWT_BLOCKLIST_PROVIDER=memory
 PASSWORD_RESET_EXPIRATION=900000
