@@ -10,6 +10,7 @@ import com.taskpilot.ai.repository.ChatMessageRepository;
 import com.taskpilot.ai.repository.ChatSessionRepository;
 import com.taskpilot.ai.streaming.engine.StreamingChatEngine;
 import com.taskpilot.ai.streaming.sse.AiSseTransport;
+import com.taskpilot.infrastructure.exception.BusinessException;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.StreamingChatModel;
@@ -24,6 +25,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -83,11 +85,12 @@ class AiStreamingServiceTest {
     }
 
     @Test
-    void streamChat_WhenSessionNotFound_ShouldThrowSecurityException() {
+    void streamChat_WhenSessionBelongsToSomeoneElse_ShouldReturn404() {
         when(sessionRepository.findByIdAndUserId(1L, 100L)).thenReturn(Optional.empty());
 
-        assertThrows(SecurityException.class, () ->
+        BusinessException rejected = assertThrows(BusinessException.class, () ->
                 streamingService.streamChat(1L, 100L, "Hello", "msg-1"));
+        assertEquals(404, rejected.getStatus());
     }
 
     @Test

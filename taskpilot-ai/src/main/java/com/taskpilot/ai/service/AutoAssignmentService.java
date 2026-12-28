@@ -181,8 +181,10 @@ public class AutoAssignmentService {
             Set<Long> includeUserIds,
             Set<Long> excludeUserIds,
             RecommendationRequestSource requestSource) {
-        if (requestingUserId == null || !projectMemberPort.isProjectMember(projectId, requestingUserId)) {
-            throw new BusinessException(HttpStatus.FORBIDDEN.value(), "You are not a member of this project");
+        // The ranking exposes every member's skills, workload and review scores: managers only.
+        if (requestingUserId == null || !projectMemberPort.isProjectManager(projectId, requestingUserId)) {
+            throw new BusinessException(HttpStatus.FORBIDDEN.value(),
+                    "error.project.manager_required", "Only Project Manager can perform this action");
         }
         Long capturedTaskVersion = null;
         Long capturedAssignmentVersion = null;

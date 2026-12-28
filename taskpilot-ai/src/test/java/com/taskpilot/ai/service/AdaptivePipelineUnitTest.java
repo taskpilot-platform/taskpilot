@@ -153,7 +153,7 @@ class AdaptivePipelineUnitTest {
         RecommendationSnapshotService snapshotService = mock(RecommendationSnapshotService.class);
         TaskCommandPort taskCommandPort = mock(TaskCommandPort.class);
 
-        when(memberPort.isProjectMember(10L, 1L)).thenReturn(true);
+        when(memberPort.isProjectManager(10L, 1L)).thenReturn(true);
         when(memberPort.findProjectMembers(10L)).thenReturn(List.of(
                 new ProjectMemberDto(101L, "MEMBER", 0.8)
         ));

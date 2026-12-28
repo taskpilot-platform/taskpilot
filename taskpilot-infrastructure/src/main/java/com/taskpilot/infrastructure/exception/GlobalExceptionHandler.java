@@ -16,9 +16,13 @@ import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -65,8 +69,7 @@ public class GlobalExceptionHandler {
 
     public ResponseEntity<ApiResponse<Void>> handleAccessDeniedException(AccessDeniedException ex, Locale locale) {
         String msg = resolveMessage("error.access_denied", null, "Access denied. Admin role required.", locale);
-        return ResponseEntity.status(HttpStatus.FORBIDDEN)
-                .body(ApiResponse.error(HttpStatus.FORBIDDEN.value(), msg));
+        return error(HttpStatus.FORBIDDEN, msg);
     }
 
     @ExceptionHandler(SoleActiveManagerException.class)
@@ -82,8 +85,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(RetryableRosterChangeException.class)
     public ResponseEntity<ApiResponse<Void>> handleRetryableRosterChangeException(
             RetryableRosterChangeException ex) {
-        return ResponseEntity.status(HttpStatus.CONFLICT)
-                .body(ApiResponse.error(HttpStatus.CONFLICT.value(), ex.getMessage()));
+        return error(HttpStatus.CONFLICT, ex.getMessage());
     }
 
     @ExceptionHandler(TaskWorkflowRequiredException.class)
@@ -100,10 +102,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler({ObjectOptimisticLockingFailureException.class, OptimisticLockException.class})
     public ResponseEntity<ApiResponse<Void>> handleOptimisticLockException(Exception ex) {
-        return ResponseEntity.status(HttpStatus.CONFLICT)
-                .body(ApiResponse.error(
-                        HttpStatus.CONFLICT.value(),
-                        "Task was modified concurrently; refresh and retry with the latest version."));
+        return error(HttpStatus.CONFLICT, "Task was modified concurrently; refresh and retry with the latest version.");
     }
 
     @ExceptionHandler(BusinessException.class)
@@ -118,8 +117,7 @@ public class GlobalExceptionHandler {
         } else {
             msg = resolveMessage(ex.getMessage(), ex.getArgs(), ex.getMessage(), locale);
         }
-        return ResponseEntity.status(ex.getStatus())
-                .body(ApiResponse.error(ex.getStatus(), msg));
+        return error(HttpStatusCode.valueOf(ex.getStatus()), msg);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -139,24 +137,26 @@ public class GlobalExceptionHandler {
         }
         String msg = resolveMessage("error.validation_failed", new Object[]{resolvedErrorMsg},
                 "Validation failed: " + resolvedErrorMsg, locale);
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                .body(ApiResponse.error(HttpStatus.BAD_REQUEST.value(), msg));
+        return error(HttpStatus.BAD_REQUEST, msg);
+    }
+
+    /** Malformed JSON, or a value the field cannot hold such as an unknown enum constant. */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiResponse<Void>> handleUnreadableBody(HttpMessageNotReadableException ex) {
+        // The Jackson message lists internal class names and enum constants, so it stays in the log.
+        log.warn("Rejected unreadable request body: {}", ex.getMessage());
+        return error(HttpStatus.BAD_REQUEST,
+                resolveMessage("error.bad_request", null, "Bad request.", LocaleContextHolder.getLocale()));
     }
 
     @ExceptionHandler(MissingServletRequestParameterException.class)
     public ResponseEntity<ApiResponse<Void>> handleMissingRequestParameter(MissingServletRequestParameterException ex) {
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                .body(ApiResponse.error(
-                        HttpStatus.BAD_REQUEST.value(),
-                        "Missing required query parameter: " + ex.getParameterName()));
+        return error(HttpStatus.BAD_REQUEST, "Missing required query parameter: " + ex.getParameterName());
     }
 
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     public ResponseEntity<ApiResponse<Void>> handleArgumentTypeMismatch(MethodArgumentTypeMismatchException ex) {
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                .body(ApiResponse.error(
-                        HttpStatus.BAD_REQUEST.value(),
-                        "Invalid value for parameter: " + ex.getName()));
+        return error(HttpStatus.BAD_REQUEST, "Invalid value for parameter: " + ex.getName());
     }
 
     @ExceptionHandler(NoHandlerFoundException.class)
@@ -168,8 +168,7 @@ public class GlobalExceptionHandler {
         String path = ex.getHttpMethod() + " " + ex.getRequestURL();
         String msg = resolveMessage("error.endpoint_not_found", new Object[]{path},
                 "API endpoint not found: " + path, locale);
-        return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                .body(ApiResponse.error(HttpStatus.NOT_FOUND.value(), msg));
+        return error(HttpStatus.NOT_FOUND, msg);
     }
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
@@ -181,8 +180,7 @@ public class GlobalExceptionHandler {
         log.warn("Uploaded file exceeds maximum allowed size: {}", ex.getMessage());
         String msg = resolveMessage("error.file_size_exceeded", null,
                 "File size exceeds the maximum allowed limit (25MB).", locale);
-        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
-                .body(ApiResponse.error(HttpStatus.PAYLOAD_TOO_LARGE.value(), msg));
+        return error(HttpStatus.PAYLOAD_TOO_LARGE, msg);
     }
 
     @ExceptionHandler(Exception.class)
@@ -195,12 +193,20 @@ public class GlobalExceptionHandler {
             log.debug("Ignore async response failure caused by client disconnect: {}", ex.getMessage());
             return null;
         }
+        // Spring MVC already knows when the caller is at fault: missing file part, wrong method or
+        // media type, unknown URL. Keep that 4xx instead of reporting an internal error.
+        if (ex instanceof ErrorResponse rejected && rejected.getStatusCode().is4xxClientError()) {
+            log.warn("Rejected request: {}", ex.getMessage());
+            // ProblemDetail text is written by Spring for the caller, e.g. "Required part 'file' is not present."
+            String detail = rejected.getBody().getDetail();
+            return error(rejected.getStatusCode(), detail != null ? detail
+                    : resolveMessage("error.bad_request", null, "Bad request.", locale));
+        }
 
         log.error("Unhandled Exception caught: ", ex);
         String msg = resolveMessage("error.internal_server", null,
                 "Internal server error. Please try again later!", locale);
-        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                .body(ApiResponse.error(HttpStatus.INTERNAL_SERVER_ERROR.value(), msg));
+        return error(HttpStatus.INTERNAL_SERVER_ERROR, msg);
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)
@@ -208,8 +214,18 @@ public class GlobalExceptionHandler {
         // Do not expose SQL, constraint names or user data from the JDBC message.
         String msg = resolveMessage("error.data_conflict", null,
                 "Request conflicts with existing data.", LocaleContextHolder.getLocale());
-        return ResponseEntity.status(HttpStatus.CONFLICT)
-                .body(ApiResponse.error(HttpStatus.CONFLICT.value(), msg));
+        return error(HttpStatus.CONFLICT, msg);
+    }
+
+    /**
+     * Error bodies are always JSON, whatever the client accepts. SSE clients send
+     * {@code Accept: text/event-stream}; without a preset type Spring cannot write the body and the
+     * caller receives a misleading 401 from the unauthenticated error dispatch instead.
+     */
+    private static ResponseEntity<ApiResponse<Void>> error(HttpStatusCode status, String message) {
+        return ResponseEntity.status(status)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(ApiResponse.error(status.value(), message));
     }
 
     private String resolveMessage(String code, Object[] args, String defaultMessage, Locale locale) {
