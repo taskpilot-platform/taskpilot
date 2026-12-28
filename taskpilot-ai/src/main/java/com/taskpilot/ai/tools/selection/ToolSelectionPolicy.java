@@ -175,6 +175,9 @@ public class ToolSelectionPolicy {
         if (toolName.startsWith("create")) {
             return KeywordMatcher.matchesAny(normalized, List.of("tao", "lap", "khoi tao", "them", "create", "add"));
         }
+        if (toolName.startsWith("patch")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("sua", "chinh sua", "cap nhat", "doi ten", "doi han", "doi deadline", "doi trang thai", "rename", "update", "patch"));
+        }
         if (toolName.startsWith("delete") || toolName.startsWith("remove")) {
             return KeywordMatcher.matchesAny(normalized, List.of("xoa", "go bo", "delete", "remove"));
         }

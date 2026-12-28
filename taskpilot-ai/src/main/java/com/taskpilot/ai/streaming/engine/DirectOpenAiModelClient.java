@@ -76,8 +76,7 @@ public class DirectOpenAiModelClient {
 
             boolean isWriteIntent = false;
             if (userText != null && !userText.isBlank()) {
-                String normalizedMsg = routingService.normalize(userText);
-                isWriteIntent = routingService.isWriteIntent(normalizedMsg);
+                isWriteIntent = routingService.isWriteIntent(userText);
             }
             log.info("[GeminiToolFix] callGemmaDirectly: userText='{}', isWriteIntent={}, toolRound={}", userText, isWriteIntent, toolRound);
 

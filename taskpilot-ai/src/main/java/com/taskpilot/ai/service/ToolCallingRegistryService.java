@@ -193,12 +193,12 @@ public class ToolCallingRegistryService {
     }
 
     public List<String> selectToolNames(String message, int maxTools, boolean expanded) {
-        Set<ToolScope> activeScopes = smartRoutingService.detectScopes(message);
-        String normalizedMsg = smartRoutingService.normalize(message);
-        boolean isWriteIntent = smartRoutingService.isWriteIntent(normalizedMsg);
+        String outerMessage = smartRoutingService.stripQuotedPayloads(message);
+        Set<ToolScope> activeScopes = smartRoutingService.detectScopes(outerMessage);
+        boolean isWriteIntent = smartRoutingService.isWriteIntent(message);
 
         return toolSelectionPolicy.selectTools(
-                message,
+                outerMessage,
                 toolMetadataRegistry,
                 activeScopes,
                 isWriteIntent,

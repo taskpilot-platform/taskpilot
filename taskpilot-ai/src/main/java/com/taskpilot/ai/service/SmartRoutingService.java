@@ -823,18 +823,60 @@ public class SmartRoutingService {
                          .replace("gan day", "ganday");
     }
 
+    // Literal quoted payload segments ("...", '...', “...”, ‘...’, `...`);
+    // single-quote branch excludes contractions like "don't" via negative lookbehind.
+    private static final java.util.regex.Pattern QUOTED_PAYLOAD_PATTERN = java.util.regex.Pattern.compile(
+            "\"[^\"\\r\\n]{1,300}\""
+                    + "|\\u201c[^\\u201d\\r\\n]{1,300}\\u201d"
+                    + "|\\u2018[^\\u2019\\r\\n]{1,300}\\u2019"
+                    + "|`[^`\\r\\n]{1,300}`"
+                    + "|(?<![\\p{L}\\p{N}])'[^'\\r\\n]{1,300}'");
+
+    // Explicit command + unquoted title/payload delimiter boundary (used when input has no quotes or was pre-normalized).
+    // Preserves any leading prefix before the command so outer negation/inquiry framing still vetoes.
+    private static final java.util.regex.Pattern COMMAND_PAYLOAD_DELIMITER_PATTERN = java.util.regex.Pattern.compile(
+            "(\\b(?:tao|lap|khoi tao|them|create|add|sua|chinh sua|cap nhat|doi ten|rename|update|patch)\\b"
+                    + "(?:\\s+[a-z0-9]+){0,5}\\s+"
+                    + "\\b(?:project|du an|task|cong viec|nhiem vu|subtask|sprint|chu ky|comment|binh luan|label|skill|ky nang|meeting|cuoc hop)\\b"
+                    + "(?:\\s+[0-9]+)?)"
+                    + "\\s+(?:ten(?:\\s+la)?|tieu de(?:\\s+la)?|title|mo ta|description|noi dung|thanh|to)\\b.*$");
+
+    public String stripQuotedPayloads(String text) {
+        if (text == null || text.isBlank()) {
+            return "";
+        }
+        return QUOTED_PAYLOAD_PATTERN.matcher(text).replaceAll(" ");
+    }
+
+    /**
+     * Separates the outer request intent from quoted or delimiter-introduced title/content payloads
+     * before applying question, negation, and inquiry guards.
+     */
+    public String extractOuterIntentFrame(String message) {
+        if (message == null || message.isBlank()) {
+            return "";
+        }
+        String withoutQuotes = stripQuotedPayloads(message);
+        boolean strippedQuotedPayload = !withoutQuotes.equals(message);
+        String normalized = normalize(withoutQuotes);
+        if (!strippedQuotedPayload) {
+            java.util.regex.Matcher delimiterMatcher = COMMAND_PAYLOAD_DELIMITER_PATTERN.matcher(normalized);
+            if (delimiterMatcher.find()) {
+                return normalized.substring(0, delimiterMatcher.end(1)).trim();
+            }
+        }
+        return normalized;
+    }
+
     private static final java.util.regex.Pattern NEGATED_WRITE_PATTERN = java.util.regex.Pattern.compile(
             "\\b(dung|khong|khong duoc|khong can|khong nen|chua can|chua muon|chua nen|do not|don t|never)\\s+(?:[a-z0-9]+\\s+){0,2}"
                     + "(tao|lap|them|xoa|sua|cap nhat|chinh sua|doi|gan|giao|phan cong|nop|gui duyet|rut|huy|duyet|cham diem|mo lai|danh gia|create|add|delete|remove|update|patch|assign|submit|withdraw|review|reopen|supersede|schedule|confirm|archive|restore)\\b");
 
-    // Direct or hypothetical questions stay read-only regardless of position (e.g. "Tạo task như thế nào?").
+    // Direct or hypothetical questions on the outer intent stay read-only (e.g. "Tạo task như thế nào?", "JWT là gì?").
     private static final java.util.regex.Pattern QUESTION_INTENT_PATTERN = java.util.regex.Pattern.compile(
             "\\b(nhu the nao|la gi|can nhung gi|co nen|lam sao)\\b");
 
-    // Inquiry/guide/example framing that vetoes write intent when it precedes the command
-    // (e.g. "Hướng dẫn tôi cách tạo tài khoản", "Cho ví dụ tạo task", "liệt kê task và giải thích cách xóa dự án"),
-    // without vetoing title/content words appearing after an explicit command
-    // (e.g. "Tạo task tên 'Hướng dẫn tạo tài khoản'", "Tạo task viết hướng dẫn cài đặt", "Tạo dự án Cách Mạng").
+    // Inquiry/guide/example framing that vetoes write intent when it precedes the command in the outer intent frame.
     private static final java.util.regex.Pattern INQUIRY_FRAME_PATTERN = java.util.regex.Pattern.compile(
             "\\b(cho vi du|vi du|giai thich|huong dan|quy trinh|cach)\\b");
 
@@ -843,30 +885,31 @@ public class SmartRoutingService {
                     + "(?:\\s+[a-z0-9]+){0,5}\\s+"
                     + "\\b(project|du an|task|cong viec|nhiem vu|subtask|sprint|chu ky|comment|binh luan|label|skill|ky nang|member|thanh vien|meeting|cuoc hop|lich hop|bai nop|submission|evaluation|danh gia)\\b");
 
-    public boolean isWriteIntent(String normalizedMsg) {
-        if (normalizedMsg == null || normalizedMsg.isBlank()) {
+    public boolean isWriteIntent(String message) {
+        String intentFrame = extractOuterIntentFrame(message);
+        if (intentFrame.isBlank()) {
             return false;
         }
 
         // Exclude read-only queries with unassigned context from being classified as write intent
-        if (normalizedMsg.contains("chua duoc giao") || normalizedMsg.contains("chua giao")
-                || normalizedMsg.contains("chua duoc phan cong") || normalizedMsg.contains("chua phan cong")
-                || normalizedMsg.contains("chua duoc gan") || normalizedMsg.contains("chua gan")
-                || normalizedMsg.contains("ai chua") || normalizedMsg.contains("chua ai")
-                || normalizedMsg.contains("khong duoc giao") || normalizedMsg.contains("khong giao")) {
+        if (intentFrame.contains("chua duoc giao") || intentFrame.contains("chua giao")
+                || intentFrame.contains("chua duoc phan cong") || intentFrame.contains("chua phan cong")
+                || intentFrame.contains("chua duoc gan") || intentFrame.contains("chua gan")
+                || intentFrame.contains("ai chua") || intentFrame.contains("chua ai")
+                || intentFrame.contains("khong duoc giao") || intentFrame.contains("khong giao")) {
             return false;
         }
 
-        // Exclude negated requests and direct/hypothetical questions unconditionally.
-        if (NEGATED_WRITE_PATTERN.matcher(normalizedMsg).find()
-                || QUESTION_INTENT_PATTERN.matcher(normalizedMsg).find()) {
+        // Apply negation and question guards strictly to the outer intent frame (not quoted/delimited titles).
+        if (NEGATED_WRITE_PATTERN.matcher(intentFrame).find()
+                || QUESTION_INTENT_PATTERN.matcher(intentFrame).find()) {
             return false;
         }
 
-        java.util.regex.Matcher inquiryMatcher = INQUIRY_FRAME_PATTERN.matcher(normalizedMsg);
+        java.util.regex.Matcher inquiryMatcher = INQUIRY_FRAME_PATTERN.matcher(intentFrame);
         int inquiryStart = inquiryMatcher.find() ? inquiryMatcher.start() : -1;
 
-        java.util.regex.Matcher actionEntityMatcher = ACTION_ENTITY_WRITE_PATTERN.matcher(normalizedMsg);
+        java.util.regex.Matcher actionEntityMatcher = ACTION_ENTITY_WRITE_PATTERN.matcher(intentFrame);
         if (actionEntityMatcher.find()) {
             return inquiryStart < 0 || actionEntityMatcher.start() < inquiryStart;
         }
@@ -898,7 +941,7 @@ public class SmartRoutingService {
         for (String kw : writeKeywords) {
             java.util.regex.Matcher kwMatcher = java.util.regex.Pattern
                     .compile("\\b" + java.util.regex.Pattern.quote(kw) + "\\b")
-                    .matcher(normalizedMsg);
+                    .matcher(intentFrame);
             if (kwMatcher.find() && (inquiryStart < 0 || kwMatcher.start() < inquiryStart)) {
                 return true;
             }

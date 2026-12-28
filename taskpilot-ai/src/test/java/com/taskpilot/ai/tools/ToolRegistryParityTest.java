@@ -9,6 +9,8 @@ import com.taskpilot.ai.tools.domain.*;
 import com.taskpilot.ai.tools.selection.ToolSelectionPolicy;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
@@ -156,8 +158,11 @@ class ToolRegistryParityTest {
         );
 
         positiveCases.forEach((phrase, expectedTool) -> {
+            assertThat(routing.isWriteIntent(phrase))
+                    .as("isWriteIntent(raw) should be true for: %s", phrase)
+                    .isTrue();
             assertThat(routing.isWriteIntent(routing.normalize(phrase)))
-                    .as("isWriteIntent should be true for: %s", phrase)
+                    .as("isWriteIntent(normalized) should be true for: %s", phrase)
                     .isTrue();
             for (boolean expanded : List.of(false, true)) {
                 List<String> selected = registry.selectToolNames(phrase, expanded ? 40 : 30, expanded);
@@ -168,6 +173,39 @@ class ToolRegistryParityTest {
                 assertThat(selected).contains("confirmPendingAction", "cancelPendingAction");
             }
         });
+    }
+
+    @ParameterizedTest(name = "[{index}] {0} -> {1}")
+    @CsvSource(delimiter = '|', value = {
+            "Tạo task tên 'JWT là gì' trong dự án 1 | createTask",
+            "Tạo task tên 'Không xóa dữ liệu khách hàng' trong dự án 1 | createTask",
+            "Tạo task tên 'Hướng dẫn tạo tài khoản' trong dự án 1 | createTask",
+            "Tạo task tên 'Tạo task như thế nào?' trong dự án 1 | createTask",
+            "Tạo dự án tên 'Có nên xóa dự án không?' | createProject",
+            "Đổi tên task 5 thành 'JWT là gì' | patchTask",
+            "Đổi tên task 5 thành 'Không xóa dữ liệu khách hàng' | patchTask",
+            "Đổi tên dự án 1 thành 'Hướng dẫn tạo tài khoản' | patchProject",
+            "Tạo task tên JWT là gì trong dự án 1 | createTask",
+            "Tạo task tên Không xóa dữ liệu khách hàng trong dự án 1 | createTask"
+    })
+    void guardWordsInsideCommandTitleOrPayloadDoNotVetoCreateOrRenameIntent(String phrase, String expectedTool) {
+        ToolCallingRegistryService registry = createRegistryWithRealRouting();
+        SmartRoutingService routing = (SmartRoutingService) ReflectionTestUtils.getField(registry, "smartRoutingService");
+
+        assertThat(routing.isWriteIntent(phrase))
+                .as("isWriteIntent(raw) should be true for: %s", phrase)
+                .isTrue();
+        assertThat(routing.isWriteIntent(routing.normalize(phrase)))
+                .as("isWriteIntent(normalized) should be true for: %s", phrase)
+                .isTrue();
+
+        for (boolean expanded : List.of(false, true)) {
+            List<String> selected = registry.selectToolNames(phrase, expanded ? 40 : 30, expanded);
+            assertThat(selected)
+                    .as("selectToolNames(%s, expanded=%s) should include %s", phrase, expanded, expectedTool)
+                    .contains(expectedTool)
+                    .contains("confirmPendingAction", "cancelPendingAction");
+        }
     }
 
     @Test
@@ -191,18 +229,25 @@ class ToolRegistryParityTest {
                 "đừng tạo project, chỉ liệt kê danh sách dự án thôi",
                 "liệt kê task và giải thích cách xóa dự án",
                 "Hướng dẫn tôi cách tạo task",
+                "Hướng dẫn cách tạo task",
                 "Hướng dẫn tôi cách tạo tài khoản",
                 "Cho ví dụ tạo dự án",
                 "Cho ví dụ tạo task",
                 "Tạo task như thế nào?",
+                "JWT là gì?",
+                "Có nên xóa dự án không?",
                 "Đừng tạo task",
+                "Don't delete project 1",
+                "Tạo task tên 'JWT là gì' như thế nào?",
+                "Đừng tạo task tên 'JWT là gì'",
+                "Tạo task tên 'JWT là gì' nhưng đừng xóa dự án",
                 "tôi muốn hỏi cách tạo task",
                 "bạn nói rõ hướng dẫn xóa dự án"
         );
 
         for (String phrase : nonWriteCases) {
-            assertThat(routing.isWriteIntent(routing.normalize(phrase)))
-                    .as("isWriteIntent must stay false for: %s", phrase)
+            assertThat(routing.isWriteIntent(phrase))
+                    .as("isWriteIntent(raw) must stay false for: %s", phrase)
                     .isFalse();
             List<String> selected = registry.selectToolNames(phrase, 30, false);
             assertThat(selected)
