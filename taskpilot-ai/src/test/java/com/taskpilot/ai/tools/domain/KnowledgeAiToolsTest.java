@@ -4,6 +4,8 @@ import com.taskpilot.ai.rag.domain.ScoredChunk;
 import com.taskpilot.ai.rag.service.ProjectKnowledgeService;
 import com.taskpilot.ai.tools.TaskPilotAiTools;
 import com.taskpilot.ai.tools.ToolExecutionContext;
+import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.agent.tool.ToolSpecifications;
 import dev.langchain4j.service.tool.ToolService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -72,6 +74,20 @@ class KnowledgeAiToolsTest {
         assertThat(result).isInstanceOf(String.class);
         assertThat((String) result).contains("No relevant project documents found for query: nonexistent topic");
         verify(projectKnowledgeService).getContextChunks(5L, USER_ID, "nonexistent topic", 6);
+    }
+
+    @Test
+    @DisplayName("Verify the model reads the same default and maximum number of excerpts that the code uses")
+    void testLimitDescriptionMatchesTheCode() {
+        ToolSpecification spec = ToolSpecifications.toolSpecificationsFrom(TaskPilotAiTools.class).stream()
+                .filter(s -> "searchProjectKnowledge".equals(s.name()))
+                .findFirst().orElseThrow();
+        assertThat(spec.parameters().properties().get("limit").description()).contains("default 6, max 10");
+
+        knowledgeAiTools.searchProjectKnowledge(5L, "specs", null);
+        verify(projectKnowledgeService).getContextChunks(5L, USER_ID, "specs", 6);
+        knowledgeAiTools.searchProjectKnowledge(5L, "specs", 50);
+        verify(projectKnowledgeService).getContextChunks(5L, USER_ID, "specs", 10);
     }
 
     @Test

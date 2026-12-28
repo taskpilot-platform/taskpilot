@@ -154,7 +154,7 @@
 
 ## ADR-13: Retrieval Prompt Format for `gemini-embedding-2`
 
-- **Context**: `gemini-embedding-2` has no `task_type` parameter. Google "strongly recommends" putting the task into the text instead ([Task types with Embeddings 2](https://ai.google.dev/gemini-api/docs/embeddings#task-types-embeddings-2)). Until 2026-12-28 chunks and questions were embedded as plain text. In a test with 60 questions on 10 Vietnamese documents (38 chunks), 3 of the 48 answerable questions had no supporting chunk among the 6 that the assistant receives. All three were answered wrongly.
+- **Context**: `gemini-embedding-2` has no `task_type` parameter. Google "strongly recommends" putting the task into the text instead ([Task types with Embeddings 2](https://ai.google.dev/gemini-api/docs/embeddings#task-types-embeddings-2)). Until 2026-12-28 chunks and questions were embedded as plain text. In a test with 60 questions on 10 Vietnamese documents (38 chunks), 3 of the 48 answerable questions had no supporting chunk among the 6 that the pipeline selects. All three were answered wrongly.
 - **Decision** (`EmbeddingPrompt`):
   - Chunk: `title: <file name without extension> | text: <chunk>`. Only the embedded text changes; the stored `content` stays as it is.
   - Question: `task: question answering | query: <question>`.
@@ -169,5 +169,7 @@
   | Old chunks, new question format | 9 / 23 | 16 / 29 |
 
   The running application gives the same numbers as the row in bold after uploading the documents again.
+
+- **Six chunks, not five**: the pipeline selects 6 chunks by default, but the tool description told the model "default 5", so the model asked for 5 in all 60 questions. With the search queries that the model wrote itself and the new format, the supporting chunk was among 5 chunks for 47 of the 48 questions and among 6 chunks for all 48. The assistant answered that one question wrongly. The description and the code now share the same constant (`KnowledgeAiTools.DEFAULT_EXCERPTS`).
 
 - **Existing documents**: chunks embedded before this change stay searchable but do not benefit. With the new question format, the supporting chunk was among the 6 for 45 of the 48 questions when all documents were old, 45 when half of them were old, and 48 when all were new. A manager re-indexes a document with `POST /api/v1/projects/{projectId}/documents/{documentId}/retry`; every chunk costs one request of the daily embedding quota.

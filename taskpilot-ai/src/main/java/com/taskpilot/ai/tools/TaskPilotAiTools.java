@@ -789,7 +789,7 @@ public class TaskPilotAiTools {
     public Object searchProjectKnowledge(
             @P("The project ID to search documentation within") Long projectId,
             @P("The natural language search query or topic to search for in project documents") String query,
-            @P("Optional. Maximum number of document excerpts to return (default 5, max 10)") Integer limit) {
+            @P(KnowledgeAiTools.LIMIT_DESCRIPTION) Integer limit) {
         if (knowledgeAiTools == null) {
             return "Project knowledge search tool is currently unavailable";
         }
