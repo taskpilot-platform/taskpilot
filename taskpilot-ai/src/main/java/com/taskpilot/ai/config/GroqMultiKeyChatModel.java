@@ -5,6 +5,7 @@ import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import lombok.extern.slf4j.Slf4j;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -13,7 +14,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 @Slf4j
 public class GroqMultiKeyChatModel implements ChatModel {
 
-    private static final long COOLDOWN_MS = 10L * 60L * 1000L; // 10 minutes
     private static final Map<String, Long> TRANSIENT_EXHAUSTED_UNTIL_BY_MODEL_AND_KEY = new ConcurrentHashMap<>();
 
     private final String modelName;
@@ -85,11 +85,12 @@ public class GroqMultiKeyChatModel implements ChatModel {
     }
 
     private void markKeyTemporarilyExhausted(int keyIndex, String keyLabel, Throwable error) {
+        Duration cooldown = GroqRateLimitCooldown.from(error);
         TRANSIENT_EXHAUSTED_UNTIL_BY_MODEL_AND_KEY.put(
                 transientExhaustionKey(modelName, keyLabel),
-                System.currentTimeMillis() + COOLDOWN_MS);
+                System.currentTimeMillis() + cooldown.toMillis());
         log.warn("[Groq] Key {} hit 429 for non-streaming model {}. Cooling down for {}s. Cause: {}",
-                keyLabel, modelName, COOLDOWN_MS / 1000, error.getMessage());
+                keyLabel, modelName, cooldown.toSeconds(), error.getMessage());
     }
 
     private String transientExhaustionKey(String modelName, String keyLabel) {

@@ -101,7 +101,7 @@ class DocumentIngestionServiceImplTest {
         float[] vec2 = new float[768];
         vec1[0] = 0.5f;
         vec2[0] = 0.8f;
-        when(embeddingGateway.embedForIngestion(List.of("chunk 1", "chunk 2")))
+        when(embeddingGateway.embedForIngestion(List.of("title: spec | text: chunk 1", "title: spec | text: chunk 2")))
                 .thenReturn(List.of(vec1, vec2));
 
         when(stagingRepository.updateEmbeddingsFenced(eq(1L), eq(1), anyList(), anyList())).thenReturn(2);
@@ -147,7 +147,7 @@ class DocumentIngestionServiceImplTest {
 
         float[] vec2 = new float[768];
         vec2[0] = 0.42f;
-        when(embeddingGateway.embedForIngestion(List.of("chunk 2 remaining"))).thenReturn(List.of(vec2));
+        when(embeddingGateway.embedForIngestion(List.of("title: large | text: chunk 2 remaining"))).thenReturn(List.of(vec2));
         when(stagingRepository.updateEmbeddingsFenced(eq(5L), eq(2), anyList(), anyList())).thenReturn(1);
 
         when(jdbcTemplate.update(contains("lease_until = NOW() + INTERVAL '3 minutes'"), eq(5L), eq(2))).thenReturn(1);
@@ -168,7 +168,7 @@ class DocumentIngestionServiceImplTest {
         verifyNoInteractions(documentChunker);
 
         // Only chunk 2 was embedded and updated with fencing
-        verify(embeddingGateway).embedForIngestion(List.of("chunk 2 remaining"));
+        verify(embeddingGateway).embedForIngestion(List.of("title: large | text: chunk 2 remaining"));
         verify(stagingRepository).updateEmbeddingsFenced(eq(5L), eq(2), eq(List.of(pendingChunk2)), eq(List.of(vec2)));
 
         // Atomic publication succeeded
@@ -198,7 +198,7 @@ class DocumentIngestionServiceImplTest {
         when(jdbcTemplate.update(contains("lease_until = NOW() + INTERVAL '3 minutes'"), eq(6L), eq(3))).thenReturn(1);
 
         // EmbeddingGateway throws QuotaBackpressureException
-        when(embeddingGateway.embedForIngestion(List.of("chunk 41")))
+        when(embeddingGateway.embedForIngestion(List.of("title: none | text: chunk 41")))
                 .thenThrow(new QuotaBackpressureException(45000L));
 
         // WHEN

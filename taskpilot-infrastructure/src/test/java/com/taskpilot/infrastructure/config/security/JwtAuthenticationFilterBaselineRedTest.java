@@ -2,7 +2,7 @@ package com.taskpilot.infrastructure.config.security;
 
 import com.taskpilot.contracts.user.dto.AccountAuthStateDto;
 import com.taskpilot.contracts.user.dto.SessionAuthStateDto;
-import com.taskpilot.contracts.user.port.out.AccountAuthStatePort;
+import com.taskpilot.contracts.user.dto.SessionWithAccountDto;
 import com.taskpilot.contracts.user.port.out.SessionAuthStatePort;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,9 +40,6 @@ class JwtAuthenticationFilterBaselineRedTest {
     private ObjectProvider<StringRedisTemplate> redisTemplateProvider;
 
     @Mock
-    private AccountAuthStatePort accountAuthStatePort;
-
-    @Mock
     private SessionAuthStatePort sessionAuthStatePort;
 
     private JwtService jwtService;
@@ -54,7 +51,7 @@ class JwtAuthenticationFilterBaselineRedTest {
         properties.setSecretKey(TEST_SECRET);
         properties.setExpiration(900_000L);
         jwtService = new JwtService(properties, new JwtTokenBlocklistService(redisTemplateProvider));
-        filter = new JwtAuthenticationFilter(jwtService, accountAuthStatePort, sessionAuthStatePort);
+        filter = new JwtAuthenticationFilter(jwtService, sessionAuthStatePort);
     }
 
     @AfterEach
@@ -68,10 +65,7 @@ class JwtAuthenticationFilterBaselineRedTest {
         // Deliberately mint stale ADMIN claim inside token while DB currently holds USER role.
         String token = jwtService.generateToken(42L, 3L, sid, "ADMIN");
 
-        when(accountAuthStatePort.findById(42L)).thenReturn(Optional.of(
-                new AccountAuthStateDto(42L, "current@taskpilot.io", "USER", "ACTIVE", true, 3L)));
-        when(sessionAuthStatePort.findById(sid)).thenReturn(Optional.of(
-                new SessionAuthStateDto(sid, 42L, 3L, Instant.now().plusSeconds(3600), false)));
+        stubSession(sid, new AccountAuthStateDto(42L, "current@taskpilot.io", "USER", "ACTIVE", true, 3L), false);
 
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/projects");
         request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + token);
@@ -100,29 +94,42 @@ class JwtAuthenticationFilterBaselineRedTest {
         String token = jwtService.generateToken(42L, 3L, sid, "USER");
 
         // Inactive lifecycle
-        when(accountAuthStatePort.findById(42L)).thenReturn(Optional.of(
-                new AccountAuthStateDto(42L, "alice@taskpilot.io", "USER", "ADMIN_SUSPENDED", true, 3L)));
+        stubSession(sid, new AccountAuthStateDto(42L, "alice@taskpilot.io", "USER", "ADMIN_SUSPENDED", true, 3L), false);
         MockHttpServletRequest suspendedReq = new MockHttpServletRequest("GET", "/api/v1/projects");
         suspendedReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + token);
         filter.doFilter(suspendedReq, new MockHttpServletResponse(), new MockFilterChain());
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
 
         // Version mismatch
-        when(accountAuthStatePort.findById(42L)).thenReturn(Optional.of(
-                new AccountAuthStateDto(42L, "alice@taskpilot.io", "USER", "ACTIVE", true, 4L)));
+        stubSession(sid, new AccountAuthStateDto(42L, "alice@taskpilot.io", "USER", "ACTIVE", true, 4L), false);
         MockHttpServletRequest staleVersionReq = new MockHttpServletRequest("GET", "/api/v1/projects");
         staleVersionReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + token);
         filter.doFilter(staleVersionReq, new MockHttpServletResponse(), new MockFilterChain());
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
 
         // Revoked session
-        when(accountAuthStatePort.findById(42L)).thenReturn(Optional.of(
-                new AccountAuthStateDto(42L, "alice@taskpilot.io", "USER", "ACTIVE", true, 3L)));
-        when(sessionAuthStatePort.findById(sid)).thenReturn(Optional.of(
-                new SessionAuthStateDto(sid, 42L, 3L, Instant.now().plusSeconds(3600), true)));
+        stubSession(sid, new AccountAuthStateDto(42L, "alice@taskpilot.io", "USER", "ACTIVE", true, 3L), true);
         MockHttpServletRequest revokedSessionReq = new MockHttpServletRequest("GET", "/api/v1/projects");
         revokedSessionReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + token);
         filter.doFilter(revokedSessionReq, new MockHttpServletResponse(), new MockFilterChain());
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+    }
+
+    @Test
+    void doFilter_mustRejectTokenWhoseUserDoesNotOwnTheSession() throws Exception {
+        UUID sid = UUID.randomUUID();
+        String token = jwtService.generateToken(42L, 3L, sid, "USER");
+        stubSession(sid, new AccountAuthStateDto(77L, "someone-else@taskpilot.io", "USER", "ACTIVE", true, 3L), false);
+
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/projects");
+        request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + token);
+        filter.doFilter(request, new MockHttpServletResponse(), new MockFilterChain());
+
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+    }
+
+    private void stubSession(UUID sid, AccountAuthStateDto owner, boolean revoked) {
+        when(sessionAuthStatePort.findWithAccount(sid)).thenReturn(Optional.of(new SessionWithAccountDto(
+                new SessionAuthStateDto(sid, owner.userId(), 3L, Instant.now().plusSeconds(3600), revoked), owner)));
     }
 }

@@ -17,13 +17,19 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class KnowledgeAiTools {
 
+    private static final int DEFAULT_EXCERPTS = 6;
+    private static final int MAX_EXCERPTS = 10;
+    /** The model sends the default it reads here, so it has to be the default that the code uses. */
+    public static final String LIMIT_DESCRIPTION = "Optional. Maximum number of document excerpts to return (default "
+            + DEFAULT_EXCERPTS + ", max " + MAX_EXCERPTS + ")";
+
     private final ProjectKnowledgeService projectKnowledgeService;
 
     @Tool("Search project knowledge base and uploaded documentation (RAG). Retrieves relevant semantic excerpts from project documents (specifications, requirements, architecture, guidelines, etc.). User must be a member of the project.")
     public Object searchProjectKnowledge(
             @P("The project ID to search documentation within") Long projectId,
             @P("The natural language search query or topic to search for in project documents") String query,
-            @P("Optional. Maximum number of document excerpts to return (default 5, max 10)") Integer limit) {
+            @P(LIMIT_DESCRIPTION) Integer limit) {
         Long userId = ToolExecutionContext.requireUserId();
         log.info("[AiTool] searchProjectKnowledge called for user={}, projectId={}, query='{}', limit={}",
                 userId, projectId, query, limit);
@@ -35,7 +41,7 @@ public class KnowledgeAiTools {
             return "Search query must not be empty.";
         }
 
-        int maxResults = limit != null && limit > 0 ? Math.min(limit, 10) : 6;
+        int maxResults = limit != null && limit > 0 ? Math.min(limit, MAX_EXCERPTS) : DEFAULT_EXCERPTS;
         List<ScoredChunk> chunks = projectKnowledgeService.getContextChunks(projectId, userId, query, maxResults);
 
         if (chunks.isEmpty()) {
@@ -60,7 +66,7 @@ public class KnowledgeAiTools {
             return "Search query must not be empty.";
         }
 
-        int maxResults = limit != null && limit > 0 ? Math.min(limit, 10) : 6;
+        int maxResults = limit != null && limit > 0 ? Math.min(limit, MAX_EXCERPTS) : DEFAULT_EXCERPTS;
         List<ScoredChunk> chunks = projectKnowledgeService.getContextChunks(projectId, documentId, userId, query, maxResults);
 
         if (chunks.isEmpty()) {

@@ -153,7 +153,7 @@ class ProjectCandidateScorerTest {
 
             long projectId = 42L;
             long requesterId = 9L;
-            when(memberPort.isProjectMember(projectId, requesterId)).thenReturn(true);
+            when(memberPort.isProjectManager(projectId, requesterId)).thenReturn(true);
             when(projectPort.findById(projectId)).thenReturn(Optional.of(new ProjectHeuristicConfigDto(projectId, mode)));
             when(strategyFactory.resolve(mode)).thenReturn(strategy);
             when(memberPort.findProjectMembers(projectId)).thenReturn(List.of(

@@ -10,6 +10,7 @@ import com.taskpilot.ai.repository.ChatMessageRepository;
 import com.taskpilot.ai.repository.ChatSessionRepository;
 import com.taskpilot.ai.streaming.engine.StreamingChatEngine;
 import com.taskpilot.ai.streaming.sse.AiSseTransport;
+import com.taskpilot.infrastructure.exception.BusinessException;
 import com.taskpilot.infrastructure.observability.TaskPilotMetrics;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
@@ -20,6 +21,7 @@ import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -67,7 +69,8 @@ public class AiStreamingService {
 
     public SseEmitter streamChat(Long sessionId, Long userId, String userInput, String clientMessageId) {
         ChatSessionEntity session = sessionRepository.findByIdAndUserId(sessionId, userId)
-                .orElseThrow(() -> new SecurityException("Session not found or access denied"));
+                .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND.value(),
+                        "error.ai.session_not_found", "Chat session not found or access denied"));
 
         SseEmitter emitter = new SseEmitter(300_000L);
         log.info("[SSE] AI chat stream opened for session {}", sessionId);

@@ -4,7 +4,7 @@ import com.taskpilot.contracts.user.dto.AccountAuthStateDto;
 import com.taskpilot.contracts.user.dto.CurrentActor;
 import com.taskpilot.contracts.user.dto.RealtimeAccessContext;
 import com.taskpilot.contracts.user.dto.SessionAuthStateDto;
-import com.taskpilot.contracts.user.port.out.AccountAuthStatePort;
+import com.taskpilot.contracts.user.dto.SessionWithAccountDto;
 import com.taskpilot.contracts.user.port.out.SessionAuthStatePort;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -34,7 +34,6 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private static final String ACTIVE_LIFECYCLE = "ACTIVE";
 
     private final JwtService jwtService;
-    private final AccountAuthStatePort accountAuthStatePort;
     private final SessionAuthStatePort sessionAuthStatePort;
 
     @Override
@@ -68,12 +67,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
 
         JwtService.JwtClaims claims = maybeClaims.get();
-        Optional<AccountAuthStateDto> maybeAccount = accountAuthStatePort.findById(claims.userId());
-        if (maybeAccount.isEmpty()) {
+        Optional<SessionWithAccountDto> maybeSession = sessionAuthStatePort.findWithAccount(claims.sessionId());
+        if (maybeSession.isEmpty()) {
             return;
         }
-        AccountAuthStateDto account = maybeAccount.get();
-        if (!ACTIVE_LIFECYCLE.equals(account.lifecycle())
+        AccountAuthStateDto account = maybeSession.get().account();
+        if (account.userId() != claims.userId()
+                || !ACTIVE_LIFECYCLE.equals(account.lifecycle())
                 || !account.emailVerified()
                 || account.tokenVersion() != claims.tokenVersion()
                 || account.role() == null
@@ -81,11 +81,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return;
         }
 
-        Optional<SessionAuthStateDto> maybeSession = sessionAuthStatePort.findById(claims.sessionId());
-        if (maybeSession.isEmpty()) {
-            return;
-        }
-        SessionAuthStateDto session = maybeSession.get();
+        SessionAuthStateDto session = maybeSession.get().session();
         if (session.revoked()
                 || session.userId() != account.userId()
                 || session.tokenVersion() != claims.tokenVersion()

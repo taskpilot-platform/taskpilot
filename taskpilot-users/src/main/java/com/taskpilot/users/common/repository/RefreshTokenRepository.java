@@ -17,6 +17,10 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshTokenEntity
 
     Optional<RefreshTokenEntity> findBySessionId(UUID sessionId);
 
+    @Meta(comment = "RefreshTokenRepository.findWithUserBySessionId")
+    @Query("SELECT r FROM RefreshTokenEntity r JOIN FETCH r.user WHERE r.sessionId = :sessionId")
+    Optional<RefreshTokenEntity> findWithUserBySessionId(@Param("sessionId") UUID sessionId);
+
     @Meta(comment = "RefreshTokenRepository.findUserIdByTokenHash")
     @Query("SELECT r.user.id FROM RefreshTokenEntity r WHERE r.tokenHash = :tokenHash")
     Optional<Long> findUserIdByTokenHash(@Param("tokenHash") String tokenHash);

@@ -32,17 +32,18 @@ public class EmbeddingGateway {
             throw new IllegalArgumentException("Search query text must not be null or blank");
         }
 
-        int estimatedTokens = RpmRateLimiter.estimateTokens(text);
+        String prompt = EmbeddingPrompt.forQuery(text);
+        int estimatedTokens = RpmRateLimiter.estimateTokens(prompt);
         if (!rpmRateLimiter.tryAcquireInteractive(estimatedTokens)) {
             throw new QuotaExceededException("Embedding quota exhausted for interactive search. Please retry shortly.");
         }
 
         log.debug("Dispatching interactive embedding request to provider (estimated tokens: {})", estimatedTokens);
-        return embeddingService.embedText(text);
+        return embeddingService.embedText(prompt);
     }
 
     /**
-     * Background document ingestion embedding request.
+     * Background document ingestion embedding request. The texts must be in the {@link EmbeddingPrompt#forDocument} format.
      * Enforces that sub-batches never exceed maxBatchSize (<= 100).
      * Enforces rate limiting per sub-batch, respecting interactive headroom and applying normal pacing.
      */

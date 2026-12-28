@@ -13,8 +13,10 @@ import static org.mockito.Mockito.*;
 
 class P3ResourceAuthorizationTest {
     @Test
-    void outsiderCannotScoreCandidatesOrReachProfilesModelAndAudit() {
+    void onlyProjectManagerCanScoreCandidatesOrReachProfilesModelAndAudit() {
         ProjectMemberPort members = mock(ProjectMemberPort.class);
+        // DEF-002: an ordinary member is refused exactly like an outsider.
+        lenient().when(members.isProjectMember(91L, 12L)).thenReturn(true);
         UserPort users = mock(UserPort.class);
         UserSkillPort skills = mock(UserSkillPort.class);
         ProjectPort projects = mock(ProjectPort.class);
@@ -26,7 +28,7 @@ class P3ResourceAuthorizationTest {
         BusinessException denied = assertThrows(BusinessException.class,
                 () -> service.recommendCandidates(91L, List.of("Java"), 3, 12L, Set.of(), Set.of()));
         assertEquals(403, denied.getStatus());
-        verify(members).isProjectMember(91L, 12L);
+        verify(members).isProjectManager(91L, 12L);
         verify(members, never()).findProjectMembers(any());
         verifyNoInteractions(metrics, users, skills, projects, audit, model, strategies);
     }

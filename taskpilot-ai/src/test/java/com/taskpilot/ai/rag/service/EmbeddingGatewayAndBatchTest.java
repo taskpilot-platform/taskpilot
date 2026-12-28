@@ -150,6 +150,34 @@ class EmbeddingGatewayAndBatchTest {
     }
 
     @Test
+    @DisplayName("Search embeds the question in the retrieval query format of the model")
+    void testSearchUsesQueryPrompt() {
+        float[] vector = new float[768];
+        when(embeddingService.embedText("task: question answering | query: deadline bàn giao")).thenReturn(vector);
+
+        assertThat(embeddingGateway.embedForSearch("deadline bàn giao")).isSameAs(vector);
+    }
+
+    @Test
+    @DisplayName("Interactive search without quota left is a retryable 429, not a server error")
+    void testInteractiveQuotaExceededIsTooManyRequests() {
+        RagEmbeddingProperties quotaProps = new RagEmbeddingProperties(12, 2, 100, 10, 5, 3000L);
+        RpmRateLimiter limiter = new RpmRateLimiter(quotaProps);
+        EmbeddingGateway gateway = new EmbeddingGateway(embeddingService, limiter, quotaProps);
+        for (int i = 0; i < 12; i++) {
+            assertThat(limiter.tryAcquireInteractive()).isTrue();
+        }
+
+        assertThatThrownBy(() -> gateway.embedForSearch("query"))
+                .isInstanceOfSatisfying(QuotaExceededException.class, ex -> {
+                    assertThat(ex.getStatus()).isEqualTo(429);
+                    assertThat(ex.getMessageCode()).isEqualTo("error.ai.quota_exceeded");
+                    assertThat(ex.getMessage()).contains("Please retry shortly");
+                });
+        verifyNoInteractions(embeddingService);
+    }
+
+    @Test
     @DisplayName("Step 5 Test A — Provider unit accounting: batchSize=20 passes providerRequestUnits=20 to limiter, not 1")
     void testA_providerUnitAccounting() {
         RpmRateLimiter mockLimiter = mock(RpmRateLimiter.class);
