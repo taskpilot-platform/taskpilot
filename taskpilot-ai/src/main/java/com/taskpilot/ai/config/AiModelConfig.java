@@ -1,5 +1,6 @@
 package com.taskpilot.ai.config;
 
+import com.taskpilot.ai.routing.CopilotModelPolicy;
 import com.taskpilot.ai.routing.CopilotRoutingProperties;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
@@ -28,6 +29,9 @@ public class AiModelConfig {
 
         @Value("${ai.gemini.api-key}")
         private String geminiApiKey;
+
+        @Value("${ai.gemini.api-keys:}")
+        private String geminiApiKeys;
 
         @Value("${ai.gemini.model-name:gemini-3.5-flash}")
         private String geminiModelName;
@@ -164,16 +168,7 @@ public class AiModelConfig {
         }
 
         public static boolean isRetiredModel(String modelName) {
-                if (modelName == null || modelName.isBlank()) {
-                        return false;
-                }
-                String lower = modelName.trim().toLowerCase(java.util.Locale.ROOT);
-                return lower.contains("llama-3.3")
-                                || lower.contains("llama-3.1-8b")
-                                || lower.contains("llama-4-scout")
-                                || lower.contains("gemini-2.0-flash")
-                                || lower.contains("gpt-4o")
-                                || lower.contains("deepseek-r1");
+                return CopilotModelPolicy.isRetiredModel(modelName);
         }
 
         @jakarta.annotation.PostConstruct
@@ -199,42 +194,67 @@ public class AiModelConfig {
                         }
                         return null;
                 }
-                String normalizedProvider = provider.trim().toUpperCase(java.util.Locale.ROOT);
-                String normalizedModel = modelName.trim();
+                String normalizedProvider = CopilotModelPolicy.normalizeProvider(provider);
+                String normalizedModel = CopilotModelPolicy.normalizeModel(modelName);
+                if (!CopilotModelPolicy.isSupportedProvider(normalizedProvider)) {
+                        log.warn("[AI Config] Unsupported dynamic model provider={} model={}", normalizedProvider, normalizedModel);
+                        return null;
+                }
                 String normalizedType = (type == null || type.isBlank()) ? "reasoning" : type.trim().toLowerCase(java.util.Locale.ROOT);
                 String cacheKey = normalizedProvider + ":" + normalizedModel + ":" + normalizedType;
-                return dynamicModelCache.computeIfAbsent(cacheKey, k -> {
-                        boolean isText = "text".equalsIgnoreCase(normalizedType) || normalizedType.endsWith("text");
-                        if ("GEMINI".equals(normalizedProvider)) {
-                                return register(geminiStreamingModel(normalizedModel), normalizedProvider, normalizedModel, normalizedType);
-                        }
-                        if ("GROQ".equals(normalizedProvider)) {
-                                List<String> apiKeys = groqApiKeyPool();
-                                if (apiKeys.isEmpty()) {
-                                        return register(getDummyStreamingModel("Groq"), normalizedProvider, normalizedModel, normalizedType);
-                                }
-                                List<GroqMultiKeyStreamingChatModel.KeyedModel> keyedModels = apiKeys.stream()
-                                                .map(apiKey -> new GroqMultiKeyStreamingChatModel.KeyedModel(
-                                                                maskGroqKey(apiKey),
-                                                                singleGroqStreamingModel(apiKey, normalizedModel)))
-                                                .toList();
-                                return register(new GroqMultiKeyStreamingChatModel(normalizedModel, keyedModels), normalizedProvider, normalizedModel, normalizedType);
-                        }
-                        if ("OPENROUTER".equals(normalizedProvider)) {
-                                List<String> apiKeys = openRouterApiKeyPool();
-                                if (apiKeys.isEmpty()) {
-                                        return register(getDummyStreamingModel("OpenRouter"), normalizedProvider, normalizedModel, normalizedType);
-                                }
-                                boolean parallelToolCalls = !isText;
-                                List<OpenRouterMultiKeyStreamingChatModel.KeyedModel> keyedModels = apiKeys.stream()
-                                                .map(apiKey -> new OpenRouterMultiKeyStreamingChatModel.KeyedModel(
-                                                                maskOpenRouterKey(apiKey),
-                                                                singleOpenRouterModel(apiKey, normalizedModel, parallelToolCalls)))
-                                                .toList();
-                                return register(new OpenRouterMultiKeyStreamingChatModel(normalizedModel, keyedModels), normalizedProvider, normalizedModel, normalizedType);
-                        }
+
+                StreamingChatModel cached = dynamicModelCache.get(cacheKey);
+                if (cached != null) {
+                        return cached;
+                }
+
+                // Never cache dummy fallback models when key pools are empty so recovery works without JVM restart.
+                StreamingChatModel created = buildDynamicModelIfConfigured(normalizedProvider, normalizedModel, normalizedType);
+                if (created == null) {
                         return null;
-                });
+                }
+                StreamingChatModel existing = dynamicModelCache.putIfAbsent(cacheKey, created);
+                return existing != null ? existing : created;
+        }
+
+        private StreamingChatModel buildDynamicModelIfConfigured(String normalizedProvider, String normalizedModel, String normalizedType) {
+                boolean isText = "text".equalsIgnoreCase(normalizedType) || normalizedType.endsWith("text");
+                if ("GEMINI".equals(normalizedProvider)) {
+                        List<String> apiKeys = geminiApiKeyPool();
+                        if (apiKeys.isEmpty()) {
+                                log.warn("[AI Config] Gemini API key pool is empty; not caching dummy model for {}", normalizedModel);
+                                return null;
+                        }
+                        return register(buildGeminiStreamingModelFromPool(normalizedModel, apiKeys), normalizedProvider, normalizedModel, normalizedType);
+                }
+                if ("GROQ".equals(normalizedProvider)) {
+                        List<String> apiKeys = groqApiKeyPool();
+                        if (apiKeys.isEmpty()) {
+                                log.warn("[AI Config] Groq API key pool is empty; not caching dummy model for {}", normalizedModel);
+                                return null;
+                        }
+                        List<GroqMultiKeyStreamingChatModel.KeyedModel> keyedModels = apiKeys.stream()
+                                        .map(apiKey -> new GroqMultiKeyStreamingChatModel.KeyedModel(
+                                                        maskGroqKey(apiKey),
+                                                        singleGroqStreamingModel(apiKey, normalizedModel)))
+                                        .toList();
+                        return register(new GroqMultiKeyStreamingChatModel(normalizedModel, keyedModels), normalizedProvider, normalizedModel, normalizedType);
+                }
+                if ("OPENROUTER".equals(normalizedProvider)) {
+                        List<String> apiKeys = openRouterApiKeyPool();
+                        if (apiKeys.isEmpty()) {
+                                log.warn("[AI Config] OpenRouter API key pool is empty; not caching dummy model for {}", normalizedModel);
+                                return null;
+                        }
+                        boolean parallelToolCalls = !isText;
+                        List<OpenRouterMultiKeyStreamingChatModel.KeyedModel> keyedModels = apiKeys.stream()
+                                        .map(apiKey -> new OpenRouterMultiKeyStreamingChatModel.KeyedModel(
+                                                        maskOpenRouterKey(apiKey),
+                                                        singleOpenRouterModel(apiKey, normalizedModel, parallelToolCalls)))
+                                        .toList();
+                        return register(new OpenRouterMultiKeyStreamingChatModel(normalizedModel, keyedModels), normalizedProvider, normalizedModel, normalizedType);
+                }
+                return null;
         }
 
         @Primary
@@ -299,9 +319,31 @@ public class AiModelConfig {
         }
 
         private StreamingChatModel geminiStreamingModel(String modelName) {
-                log.info("[AI Config] Using OpenAI-compatible streaming endpoint for Gemini model: {}", modelName);
-                StreamingChatModel model = OpenAiOfficialStreamingChatModel.builder()
-                                .apiKey(geminiApiKey)
+                List<String> apiKeys = geminiApiKeyPool();
+                if (apiKeys.isEmpty()) {
+                        log.warn("[AI Config] Gemini API key pool is empty; using dummy startup model for {}", modelName);
+                        return register(getDummyStreamingModel("Gemini"), "GEMINI", modelName);
+                }
+                return register(buildGeminiStreamingModelFromPool(modelName, apiKeys), "GEMINI", modelName);
+        }
+
+        private StreamingChatModel buildGeminiStreamingModelFromPool(String modelName, List<String> apiKeys) {
+                if (apiKeys.size() == 1) {
+                        log.info("[AI Config] Using OpenAI-compatible streaming endpoint for Gemini model: {}", modelName);
+                        return singleGeminiStreamingModel(apiKeys.get(0), modelName);
+                }
+                log.info("[AI Config] Initializing Gemini streaming model: {} with {} API key(s)", modelName, apiKeys.size());
+                List<GeminiMultiKeyStreamingChatModel.KeyedModel> keyedModels = apiKeys.stream()
+                                .map(apiKey -> new GeminiMultiKeyStreamingChatModel.KeyedModel(
+                                                maskKey(apiKey),
+                                                singleGeminiStreamingModel(apiKey, modelName)))
+                                .toList();
+                return new GeminiMultiKeyStreamingChatModel(modelName, keyedModels);
+        }
+
+        private StreamingChatModel singleGeminiStreamingModel(String apiKey, String modelName) {
+                return OpenAiOfficialStreamingChatModel.builder()
+                                .apiKey(apiKey)
                                 .baseUrl("https://generativelanguage.googleapis.com/v1beta/openai/v1")
                                 .modelName(modelName)
                                 .temperature(0.3)
@@ -309,7 +351,6 @@ public class AiModelConfig {
                                 .maxRetries(0)
                                 .parallelToolCalls(true)
                                 .build();
-                return register(model, "GEMINI", modelName);
         }
 
         @Bean("groqOssReasoningModel")
@@ -566,9 +607,27 @@ public class AiModelConfig {
                         return Optional.of(!openRouterApiKeyPool().isEmpty());
                 }
                 if ("GEMINI".equals(normalized)) {
-                        return Optional.of(geminiApiKey != null && !geminiApiKey.isBlank());
+                        return Optional.of(!geminiApiKeyPool().isEmpty());
                 }
                 return Optional.of(false);
+        }
+
+        private List<String> geminiApiKeyPool() {
+                String raw = String.join(",",
+                                geminiApiKey == null ? "" : geminiApiKey,
+                                geminiApiKeys == null ? "" : geminiApiKeys);
+                return Arrays.stream(raw.split(","))
+                                .map(String::trim)
+                                .filter(s -> !s.isBlank())
+                                .distinct()
+                                .toList();
+        }
+
+        private String maskKey(String apiKey) {
+                if (apiKey == null || apiKey.length() < 12) {
+                        return "<redacted>";
+                }
+                return apiKey.substring(0, 8) + "..." + apiKey.substring(apiKey.length() - 4);
         }
 
         private List<String> openRouterApiKeyPool() {

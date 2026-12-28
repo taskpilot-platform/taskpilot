@@ -3,6 +3,7 @@ package com.taskpilot.ai.service;
 import com.taskpilot.ai.config.AiModelConfig;
 import com.taskpilot.ai.gatekeeper.GatekeeperService;
 import com.taskpilot.ai.routing.CandidateChainBuilder;
+import com.taskpilot.ai.routing.CopilotModelPolicy;
 import com.taskpilot.ai.routing.CopilotRoutingProperties;
 import com.taskpilot.ai.routing.ModelCandidate;
 import com.taskpilot.ai.util.TokenEstimationUtil;
@@ -557,94 +558,78 @@ public class SmartRoutingService {
     }
 
     public static boolean isRetiredModel(String modelName) {
-        if (modelName == null || modelName.isBlank()) {
-            return false;
-        }
-        String lower = modelName.trim().toLowerCase(Locale.ROOT);
-        return lower.contains("llama-3.3")
-                || lower.contains("llama-3.1-8b")
-                || lower.contains("llama-4-scout")
-                || lower.contains("gemini-2.0-flash")
-                || lower.contains("gpt-4o")
-                || lower.contains("deepseek-r1");
+        return CopilotModelPolicy.isRetiredModel(modelName);
     }
 
     private StreamingChatModel resolveModelByPriority(String type) {
+        boolean isTextType = type != null && ("text".equalsIgnoreCase(type) || type.endsWith("text"));
+        boolean requiresTools = !isTextType;
+        String targetModelType = isTextType ? "text" : "reasoning";
         try {
-            java.util.Optional<java.util.Map<String, Object>> priorityRaw = systemSettingPort.findJsonObjectByKey("ai.model_priority");
-            if (priorityRaw.isPresent() && !priorityRaw.get().isEmpty()) {
-                Object modelsObj = priorityRaw.get().get("models");
-                if (modelsObj instanceof List<?> list && !list.isEmpty()) {
-                    for (int targetIndex = 0; targetIndex < list.size(); targetIndex++) {
-                        Object item = list.get(targetIndex);
-                        if (item instanceof java.util.Map<?, ?> map) {
-                            String provider = map.containsKey("provider") ? String.valueOf(map.get("provider")).toUpperCase(Locale.ROOT) : "";
-                            String modelName = map.containsKey("model") ? String.valueOf(map.get("model")) : "";
-                            if (isRetiredModel(modelName)) {
-                                log.warn("[SmartRouting] Skipping retired model from DB priority list: provider={}, model={}", provider, modelName);
-                                continue;
-                            }
-                            StreamingChatModel resolved = getModelByProviderAndName(provider, modelName, type);
-                            if (resolved != null) {
-                                return resolved;
-                            }
-                        }
-                    }
+            List<ModelCandidate> chain = candidateChain(requiresTools);
+            for (ModelCandidate candidate : chain) {
+                StreamingChatModel resolved = resolveCandidateModel(candidate, targetModelType);
+                if (resolved != null) {
+                    return resolved;
                 }
             }
         } catch (Exception e) {
-            log.warn("[SmartRouting] Failed to resolve model from DB settings: {}", e.getMessage());
+            log.warn("[SmartRouting] Failed to resolve model via candidateChain(requiresTools={}): {}", requiresTools, e.getMessage());
         }
         return null;
     }
 
     public StreamingChatModel getModelByProviderAndName(String provider, String modelName, String type) {
-        if (modelName == null || modelName.isBlank() || isRetiredModel(modelName)) {
-            if (isRetiredModel(modelName)) {
-                log.warn("[SmartRouting] Refusing to resolve retired model: provider={}, model={}", provider, modelName);
+        String normalizedProvider = CopilotModelPolicy.normalizeProvider(provider);
+        String normalizedModel = CopilotModelPolicy.normalizeModel(modelName);
+        if (normalizedModel.isEmpty() || isRetiredModel(normalizedModel)) {
+            if (isRetiredModel(normalizedModel)) {
+                log.warn("[SmartRouting] Refusing to resolve retired model: provider={}, model={}", normalizedProvider, normalizedModel);
             }
             return null;
         }
-        StreamingChatModel dynamicModel = aiModelConfig.getOrCreateDynamicModel(provider, modelName, type);
+        if (!CopilotModelPolicy.isSupportedProvider(normalizedProvider)) {
+            log.warn("[SmartRouting] Refusing to resolve unsupported provider: provider={}, model={}", normalizedProvider, normalizedModel);
+            return null;
+        }
+        StreamingChatModel dynamicModel = aiModelConfig.getOrCreateDynamicModel(normalizedProvider, normalizedModel, type);
         if (dynamicModel != null) {
             return dynamicModel;
         }
-        if ("GEMINI".equals(provider)) {
-            if (modelName.equals(geminiModelName)) return geminiPrimaryModel;
-            if (modelName.equals(geminiFallback1ModelName)) return geminiFallback1Model;
-            if (modelName.equals(geminiFallback2ModelName)) return geminiFallback2Model;
-            if (modelName.equals(geminiFallback3ModelName)) return geminiFallback3Model;
-            if (modelName.equals(geminiFallback4ModelName)) return geminiFallback4Model;
-            if (modelName.equals(geminiFallback5ModelName)) return geminiFallback5Model;
-            if (modelName.equals(geminiFallback6ModelName)) return geminiFallback6Model;
-            if (modelName.equals(geminiFallback7ModelName)) return geminiFallback7Model;
-            return geminiPrimaryModel;
-        }
-        if ("GROQ".equals(provider)) {
-            if (modelName.equals(groqReasoningModelName)) {
-                return ("text".equalsIgnoreCase(type) || type.endsWith("text")) ? groqOssReasoningTextModel : groqOssReasoningModel;
+        boolean isTextType = type != null && ("text".equalsIgnoreCase(type) || type.endsWith("text"));
+        if ("GEMINI".equals(normalizedProvider)) {
+            if (normalizedModel.equals(geminiModelName)) return geminiPrimaryModel;
+            if (normalizedModel.equals(geminiFallback1ModelName)) return geminiFallback1Model;
+            if (normalizedModel.equals(geminiFallback2ModelName)) return geminiFallback2Model;
+            if (normalizedModel.equals(geminiFallback3ModelName)) return geminiFallback3Model;
+            if (normalizedModel.equals(geminiFallback4ModelName)) return geminiFallback4Model;
+            if (normalizedModel.equals(geminiFallback5ModelName)) return geminiFallback5Model;
+            if (normalizedModel.equals(geminiFallback6ModelName)) return geminiFallback6Model;
+            if (normalizedModel.equals(geminiFallback7ModelName)) return geminiFallback7Model;
+        } else if ("GROQ".equals(normalizedProvider)) {
+            if (normalizedModel.equals(groqReasoningModelName)) {
+                return isTextType ? groqOssReasoningTextModel : groqOssReasoningModel;
             }
-            if (modelName.equals(groqReasoningFallback1ModelName)) {
-                return ("text".equalsIgnoreCase(type) || type.endsWith("text")) ? groqOssReasoningFallback1TextModel : groqOssReasoningFallback1Model;
+            if (normalizedModel.equals(groqReasoningFallback1ModelName)) {
+                return isTextType ? groqOssReasoningFallback1TextModel : groqOssReasoningFallback1Model;
             }
-            return ("text".equalsIgnoreCase(type) || type.endsWith("text")) ? groqOssReasoningTextModel : groqOssReasoningModel;
-        }
-        if ("OPENROUTER".equals(provider)) {
-            if (modelName.equals(openRouterReasoningModelName)) {
-                return ("text".equalsIgnoreCase(type) || type.endsWith("text")) ? openRouterReasoningTextModel : openRouterReasoningModel;
+        } else if ("OPENROUTER".equals(normalizedProvider)) {
+            if (normalizedModel.equals(openRouterReasoningModelName)) {
+                return isTextType ? openRouterReasoningTextModel : openRouterReasoningModel;
             }
-            if (modelName.equals(openRouterReasoningFallback1ModelName)) return openRouterReasoningFallback1Model;
-            if (modelName.equals(openRouterReasoningFallback2ModelName)) return openRouterReasoningFallback2Model;
-            if (modelName.equals(openRouterReasoningFallback3ModelName)) return openRouterReasoningFallback3Model;
-            if (modelName.equals(openRouterReasoningFallback4ModelName)) return openRouterReasoningFallback4Model;
-            if (modelName.equals(openRouterReasoningFallback5ModelName)) return openRouterReasoningFallback5Model;
-            if (modelName.equals(openRouterReasoningFallback6ModelName)) return openRouterReasoningFallback6Model;
-            if (modelName.equals(openRouterReasoningFallback7ModelName)) return openRouterReasoningFallback7Model;
-            if (modelName.equals(openRouterReasoningFallback8ModelName)) return openRouterReasoningFallback8Model;
-            if (modelName.equals(openRouterReasoningFallback9ModelName)) return openRouterReasoningFallback9Model;
-            if (modelName.equals(openRouterReasoningFallback10ModelName)) return openRouterReasoningFallback10Model;
-            return ("text".equalsIgnoreCase(type) || type.endsWith("text")) ? openRouterReasoningTextModel : openRouterReasoningModel;
+            if (normalizedModel.equals(openRouterReasoningFallback1ModelName)) return openRouterReasoningFallback1Model;
+            if (normalizedModel.equals(openRouterReasoningFallback2ModelName)) return openRouterReasoningFallback2Model;
+            if (normalizedModel.equals(openRouterReasoningFallback3ModelName)) return openRouterReasoningFallback3Model;
+            if (normalizedModel.equals(openRouterReasoningFallback4ModelName)) return openRouterReasoningFallback4Model;
+            if (normalizedModel.equals(openRouterReasoningFallback5ModelName)) return openRouterReasoningFallback5Model;
+            if (normalizedModel.equals(openRouterReasoningFallback6ModelName)) return openRouterReasoningFallback6Model;
+            if (normalizedModel.equals(openRouterReasoningFallback7ModelName)) return openRouterReasoningFallback7Model;
+            if (normalizedModel.equals(openRouterReasoningFallback8ModelName)) return openRouterReasoningFallback8Model;
+            if (normalizedModel.equals(openRouterReasoningFallback9ModelName)) return openRouterReasoningFallback9Model;
+            if (normalizedModel.equals(openRouterReasoningFallback10ModelName)) return openRouterReasoningFallback10Model;
         }
+        log.warn("[SmartRouting] No matching model bean or dynamic instance for provider={} model={} type={}",
+                normalizedProvider, normalizedModel, type);
         return null;
     }
 
@@ -898,7 +883,9 @@ public class SmartRoutingService {
             "chuyen cot", "chuyen du an", "chuyen vao",
             "danh dau doc", "doc het thong bao", "doc tat ca thong bao", "doc het", "doc tat ca", "mark read", "mark as read", "read all",
             "tang level", "tang skill", "tang ky nang", "tang cap", "tang len", "giam level", "giam skill", "giam ky nang", "giam cap", "giam di", "giam xuong", "nang level", "nang skill", "nang ky nang", "nang cap", "nang len", "ha level", "ha skill", "ha ky nang", "ha cap", "ha xuong",
-            "confirm", "xac nhan", "huy bo", "cancel"
+            "confirm", "xac nhan", "huy bo", "cancel",
+            "nop bai", "nop task", "submit", "withdraw", "rut lai",
+            "reopen", "mo lai", "supersede", "duyet task", "review task"
         );
         for (String kw : writeKeywords) {
             if (normalizedMsg.contains(kw)) {
