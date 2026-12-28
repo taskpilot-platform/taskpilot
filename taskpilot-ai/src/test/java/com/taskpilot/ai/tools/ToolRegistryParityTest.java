@@ -149,19 +149,23 @@ class ToolRegistryParityTest {
                 Map.entry("mở lại task 42", "reopenTask"),
                 Map.entry("sửa đánh giá task 42", "supersedeTaskEvaluation"),
                 Map.entry("lập giùm tôi 1 cái project", "createProject"),
-                Map.entry("xóa cái dự án này đi", "deleteProject")
+                Map.entry("xóa cái dự án này đi", "deleteProject"),
+                Map.entry("Tạo task viết hướng dẫn cài đặt", "createTask"),
+                Map.entry("Tạo dự án Cách Mạng", "createProject")
         );
 
         positiveCases.forEach((phrase, expectedTool) -> {
             assertThat(routing.isWriteIntent(routing.normalize(phrase)))
                     .as("isWriteIntent should be true for: %s", phrase)
                     .isTrue();
-            List<String> selected = registry.selectToolNames(phrase, 30, false);
-            assertThat(selected)
-                    .as("selectToolNames(%s) should include %s", phrase, expectedTool)
-                    .contains(expectedTool);
-            // Confirmation/cancel controls must always remain available for HITL safety.
-            assertThat(selected).contains("confirmPendingAction", "cancelPendingAction");
+            for (boolean expanded : List.of(false, true)) {
+                List<String> selected = registry.selectToolNames(phrase, expanded ? 40 : 30, expanded);
+                assertThat(selected)
+                        .as("selectToolNames(%s, expanded=%s) should include %s", phrase, expanded, expectedTool)
+                        .contains(expectedTool);
+                // Confirmation/cancel controls must always remain available for HITL safety.
+                assertThat(selected).contains("confirmPendingAction", "cancelPendingAction");
+            }
         });
     }
 
@@ -184,7 +188,13 @@ class ToolRegistryParityTest {
                 "có nên xóa dự án không",
                 "quy trình duyệt task là gì",
                 "đừng tạo project, chỉ liệt kê danh sách dự án thôi",
-                "liệt kê task và giải thích cách xóa dự án"
+                "liệt kê task và giải thích cách xóa dự án",
+                "Hướng dẫn tôi cách tạo task",
+                "Cho ví dụ tạo dự án",
+                "Tạo task như thế nào?",
+                "Đừng tạo task",
+                "tôi muốn hỏi cách tạo task",
+                "bạn nói rõ hướng dẫn xóa dự án"
         );
 
         for (String phrase : nonWriteCases) {

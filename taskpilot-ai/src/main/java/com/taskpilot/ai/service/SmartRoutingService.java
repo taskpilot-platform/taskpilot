@@ -827,8 +827,13 @@ public class SmartRoutingService {
             "\\b(dung|khong|khong duoc|khong can|khong nen|chua can|chua muon|chua nen|do not|don t|never)\\s+(?:[a-z0-9]+\\s+){0,2}"
                     + "(tao|lap|them|xoa|sua|cap nhat|chinh sua|doi|gan|giao|phan cong|nop|gui duyet|rut|huy|duyet|cham diem|mo lai|danh gia|create|add|delete|remove|update|patch|assign|submit|withdraw|review|reopen|supersede|schedule|confirm|archive|restore)\\b");
 
+    // Distinguish genuine inquiry/example/guide framing from titles/descriptions inside explicit commands
+    // (e.g. "Tạo task viết hướng dẫn cài đặt", "Tạo dự án Cách Mạng").
     private static final java.util.regex.Pattern NON_MUTATION_INQUIRY_PATTERN = java.util.regex.Pattern.compile(
-            "\\b(cho vi du|vi du|giai thich|huong dan|quy trinh|cach|lam sao|co nen|nhu the nao|la gi|can nhung gi)\\b");
+            "(?:^|\\b(?:va|nhung|hoac|hay)\\s+)(?:cho\\s+(?:toi\\s+)?|hay\\s+cho\\s+)?(cho vi du|vi du|giai thich|huong dan|quy trinh|cach|lam sao|co nen)\\b"
+                    + "|\\b(nhu the nao|la gi|can nhung gi|co nen|lam sao)\\b"
+                    + "|\\b(vi du|giai thich|huong dan|quy trinh|cach|lam sao)\\s+(?:(?:toi|minh|ban|de|cho|ve|them|ro)\\s+){0,2}"
+                    + "(?:tao|lap|them|xoa|sua|cap nhat|chinh sua|doi|gan|giao|phan cong|nop|gui duyet|rut|huy|duyet|cham diem|mo lai|danh gia|create|add|delete|remove|update|patch|assign|submit|withdraw|review|reopen|supersede)\\b");
 
     private static final java.util.regex.Pattern ACTION_ENTITY_WRITE_PATTERN = java.util.regex.Pattern.compile(
             "\\b(tao|lap|khoi tao|them|create|add|xoa|go bo|delete|remove|sua|chinh sua|cap nhat|doi|thay doi|update|patch|edit|rename|archive|restore|khoi phuc|nop|gui duyet|rut|huy nop|duyet|cham diem|mo lai|self attest)\\b"
