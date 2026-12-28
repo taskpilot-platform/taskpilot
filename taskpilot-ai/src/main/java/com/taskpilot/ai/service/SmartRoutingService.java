@@ -354,6 +354,7 @@ public class SmartRoutingService {
         ));
 
         boolean likelyNeedsTools = pendingActionConfirmation || directAssignmentExecution || hasExecutionVerb
+                || isWriteIntent(userMessage)
                 || detectScopes(outerUserMessage).contains(ToolScope.KNOWLEDGE)
                 || containsAny(normalized, splitKeywords(toolKeywordsRaw));
         boolean heavyContext = estimatedTokens > tokenThreshold;
@@ -860,21 +861,53 @@ public class SmartRoutingService {
             "\\b(dung|khong|khong duoc|khong can|khong nen|chua can|chua muon|chua nen|do not|don t|never)\\s+(?:[a-z0-9]+\\s+){0,2}"
                     + "(tao|lap|them|xoa|sua|cap nhat|chinh sua|doi|gan|giao|phan cong|nop|gui duyet|rut|huy|duyet|cham diem|mo lai|danh gia|create|add|delete|remove|update|patch|assign|submit|withdraw|review|reopen|supersede|schedule|confirm|archive|restore)\\b");
 
-    // Direct or hypothetical questions on the outer intent stay read-only (e.g. "Tạo task như thế nào?", "JWT là gì?").
+    // Direct, yes/no, permission, or WH-questions on the outer intent stay read-only
+    // (e.g. "Tạo task như thế nào?", "JWT là gì?", "Xóa dự án này được không?", "Khi nào sprint 2 bắt đầu?").
     private static final java.util.regex.Pattern QUESTION_INTENT_PATTERN = java.util.regex.Pattern.compile(
-            "\\b(nhu the nao|la gi|can nhung gi|co nen|lam sao)\\b");
+            "\\b(nhu the nao|la gi|can nhung gi|co nen|lam sao|khi nao|bao gio|o dau|tai sao|vi sao|duoc khong|co sao khong)\\b"
+                    + "|\\b(co the|co bi|co mat)\\b.+\\bkhong\\b"
+                    + "|\\bda\\b.+\\bchua\\b"
+                    + "|\\b(cho ai|cua ai|chua)\\s*$"
+                    + "|^(?:ai\\s+(?:da|duoc|se|dang|la)|(?:xem\\s+)?lich su|du an nao|task nao|sprint nao|nhiem vu nao"
+                    + "|can i|could i|may i|should i|would it|is it possible|do i need|have .+ been|has .+ been|did |when (?:does|do|did|will)|who (?:is|was|has|did))\\b");
+
+    // Read-only past-participle list/status filters (e.g. "Xem các task đã hoàn thành", "Danh sách task đã xóa").
+    private static final java.util.regex.Pattern READ_ONLY_PAST_FILTER_PATTERN = java.util.regex.Pattern.compile(
+            "\\b(xem|liet ke|tim|hien thi|danh sach|cac|nhung)\\s+(?:[a-z0-9]+\\s+){0,4}da\\s+(hoan thanh|xoa|giao|phan cong|luu tru|nop|duyet|bat dau|dong)\\b");
+
+    // Mixed command + trailing explanation/guide clause stays fail-closed (e.g. "Tạo task 1 và giải thích quy trình").
+    private static final java.util.regex.Pattern MIXED_CONJUNCTION_INQUIRY_PATTERN = java.util.regex.Pattern.compile(
+            "\\b(va|nhung|hoac)\\s+(?:cho\\s+)?(giai thich|huong dan|cho vi du|vi du)\\b");
 
     // Inquiry/guide/example framing that vetoes write intent when it precedes the command in the outer intent frame.
     private static final java.util.regex.Pattern INQUIRY_FRAME_PATTERN = java.util.regex.Pattern.compile(
             "\\b(cho vi du|vi du|giai thich|huong dan|quy trinh|cach)\\b");
 
     private static final java.util.regex.Pattern ACTION_ENTITY_WRITE_PATTERN = java.util.regex.Pattern.compile(
-            "\\b(tao|lap|khoi tao|them|create|add|xoa|go bo|delete|remove|sua|chinh sua|cap nhat|doi|thay doi|update|patch|edit|rename|archive|restore|khoi phuc|nop|gui duyet|rut|huy nop|duyet|cham diem|mo lai|self attest)\\b"
+            "\\b(tao|lap|khoi tao|them|create|add|xoa|go bo|delete|remove|sua|chinh sua|cap nhat|doi|thay doi|update|patch|edit|rename|archive|luu tru|restore|khoi phuc|tham gia|join|roi khoi|leave|di chuyen|nop|gui duyet|rut|huy nop|duyet|cham diem|mo lai|self attest)\\b"
                     + "(?:\\s+[a-z0-9]+){0,5}\\s+"
-                    + "\\b(project|du an|task|cong viec|nhiem vu|subtask|sprint|chu ky|comment|binh luan|label|skill|ky nang|member|thanh vien|meeting|cuoc hop|lich hop|bai nop|submission|evaluation|danh gia)\\b");
+                    + "\\b(project|du an|task|cong viec|nhiem vu|subtask|sprint|chu ky|comment|binh luan|label|skill|ky nang|member|thanh vien|role|vai tro|quyen|kanban|cot|meeting|cuoc hop|lich hop|bai nop|submission|evaluation|danh gia)\\b");
+
+    // Multi-word domain actions where classifier/object tokens sit between the verb and status/target.
+    private static final java.util.regex.Pattern FLEXIBLE_DOMAIN_WRITE_PATTERN = java.util.regex.Pattern.compile(
+            "\\bdanh dau\\b(?:\\s+[a-z0-9]+){0,4}\\s+\\bda doc\\b"
+                    + "|\\b(gui|dang)\\s+thong bao\\b"
+                    + "|\\bthong bao\\s+(?:len|cho nhom|vao nhom|len kenh)\\b");
+
+    // Matches a grammatical question mark (? followed by whitespace or end of string),
+    // ignoring URL query parameters like "https://example.com/doc?id=1".
+    private static final java.util.regex.Pattern OUTER_QUESTION_MARK_PATTERN = java.util.regex.Pattern.compile("\\?(?:\\s|$)");
 
     public boolean isWriteIntent(String message) {
-        String intentFrame = extractOuterIntentFrame(message);
+        if (message == null || message.isBlank()) {
+            return false;
+        }
+        String outerRaw = stripQuotedPayloads(message);
+        // An explicit question mark outside quoted payloads signals a question/confirmation request, not a direct write.
+        if (OUTER_QUESTION_MARK_PATTERN.matcher(outerRaw).find()) {
+            return false;
+        }
+        String intentFrame = normalize(outerRaw);
         if (intentFrame.isBlank()) {
             return false;
         }
@@ -888,9 +921,11 @@ public class SmartRoutingService {
             return false;
         }
 
-        // Apply negation and question guards strictly to the outer intent frame (not quoted/delimited titles).
+        // Apply negation, question, past-participle filter, and mixed-inquiry guards strictly to the outer intent frame.
         if (NEGATED_WRITE_PATTERN.matcher(intentFrame).find()
-                || QUESTION_INTENT_PATTERN.matcher(intentFrame).find()) {
+                || QUESTION_INTENT_PATTERN.matcher(intentFrame).find()
+                || READ_ONLY_PAST_FILTER_PATTERN.matcher(intentFrame).find()
+                || MIXED_CONJUNCTION_INQUIRY_PATTERN.matcher(intentFrame).find()) {
             return false;
         }
 
@@ -900,6 +935,11 @@ public class SmartRoutingService {
         java.util.regex.Matcher actionEntityMatcher = ACTION_ENTITY_WRITE_PATTERN.matcher(intentFrame);
         if (actionEntityMatcher.find()) {
             return inquiryStart < 0 || actionEntityMatcher.start() < inquiryStart;
+        }
+
+        java.util.regex.Matcher flexibleDomainMatcher = FLEXIBLE_DOMAIN_WRITE_PATTERN.matcher(intentFrame);
+        if (flexibleDomainMatcher.find()) {
+            return inquiryStart < 0 || flexibleDomainMatcher.start() < inquiryStart;
         }
 
         List<String> writeKeywords = List.of(
@@ -913,14 +953,15 @@ public class SmartRoutingService {
             "cap nhat", "chinh sua", "sua task", "sua du an", "sua sprint", "sua comment", "sua binh luan", "sua skill", "sua ky nang", "sua lai", "sua danh gia",
             "doi ten", "doi mo ta", "doi han", "doi deadline", "doi level", "doi vai tro", "doi trang thai", "thay doi deadline", "thay doi han", "thay doi trang thai",
             "update", "patch", "change",
-            "xoa task", "xoa du an", "xoa sprint", "xoa comment", "xoa binh luan", "xoa ky nang", "xoa skill", "xoa member", "xoa thanh vien", "xoa bo", "delete", "remove", "archive", "restore",
+            "xoa task", "xoa du an", "xoa sprint", "xoa comment", "xoa binh luan", "xoa ky nang", "xoa skill", "xoa member", "xoa thanh vien", "xoa bo", "delete", "remove", "archive", "luu tru du an", "luu tru project", "restore", "tham gia du an", "roi khoi du an",
             "gan cho", "gan luon", "gan task", "gan toi", "gan member", "gan vao", "assign", "reassign",
             "gan admin", "gan user", "gan nhan vien", "gan nguoi", "gan ban", "gan minh", "gan tui", "gan cau",
             "giao cho", "giao task", "giao viec", "giao luon", "giao du an", "giao sprint", "giao nguoi", "giao admin", "giao user", "giao member", "giao thanh vien", "giao tui", "giao minh", "giao ban", "giao ho", "giao gium", "giao giup", "phan cong",
-            "complete", "start", "close", "move", "chuyen sang", "chuyen task", "chuyen trang thai", "bat dau", "hoan thanh",
+            "complete", "start", "close", "move", "di chuyen task", "chuyen sang", "chuyen task", "chuyen trang thai", "bat dau", "hoan thanh",
             "dua vao sprint", "dua task", "dua project", "dua sprint", "dua member", "dua thanh vien", "dua comment", "dua binh luan",
             "chuyen cot", "chuyen du an", "chuyen vao",
             "danh dau doc", "doc het thong bao", "doc tat ca thong bao", "doc het", "doc tat ca", "mark read", "mark as read", "read all",
+            "gui thong bao", "dang thong bao", "broadcast", "announcement", "gui len kenh", "gui vao nhom",
             "tang level", "tang skill", "tang ky nang", "tang cap", "tang len", "giam level", "giam skill", "giam ky nang", "giam cap", "giam di", "giam xuong", "nang level", "nang skill", "nang ky nang", "nang cap", "nang len", "ha level", "ha skill", "ha ky nang", "ha cap", "ha xuong",
             "confirm", "xac nhan", "huy bo", "cancel",
             "nop bai", "nop task", "gui duyet", "submit", "withdraw", "rut lai", "rut bai nop", "huy nop",

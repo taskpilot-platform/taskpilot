@@ -7,6 +7,7 @@ import com.taskpilot.ai.service.ToolMeta;
 import com.taskpilot.ai.service.ToolScope;
 import com.taskpilot.ai.tools.domain.*;
 import com.taskpilot.ai.tools.selection.ToolSelectionPolicy;
+import com.taskpilot.ai.util.TokenEstimationUtil;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -76,8 +77,12 @@ class ToolRegistryParityTest {
                 null, null,
                 null, null, null, null, null, null, null, null, null, null, null,
                 null, null, null,
-                null, null, null, null
+                new TokenEstimationUtil(), null, null, null
         );
+        ReflectionTestUtils.setField(realRouting, "toolKeywordsRaw",
+                "project,task,sprint,comment,member,role,status,workload,assign,candidates,notification,unread,confirm,du an,cong viec,binh luan,thong bao,skill,ky nang,tai lieu,file,chat,hop,meeting");
+        ReflectionTestUtils.setField(realRouting, "ahpFallbackKeywordsRaw",
+                "phan cong,giao viec,assign,candidate,workload");
         ToolCallingRegistryService registry = new ToolCallingRegistryService(
                 tools, realRouting, new ToolSelectionPolicy());
         registry.init();
@@ -154,12 +159,24 @@ class ToolRegistryParityTest {
                 Map.entry("xóa cái dự án này đi", "deleteProject"),
                 Map.entry("Tạo task viết hướng dẫn cài đặt", "createTask"),
                 Map.entry("Tạo dự án Cách Mạng", "createProject"),
-                Map.entry("Tạo task tên 'Hướng dẫn tạo tài khoản' trong dự án 1", "createTask")
+                Map.entry("Tạo task tên 'Hướng dẫn tạo tài khoản' trong dự án 1", "createTask"),
+                Map.entry("Lưu trữ dự án 3", "archiveProject"),
+                Map.entry("Tham gia dự án 3", "joinProject"),
+                Map.entry("Rời khỏi dự án 3", "leaveProject"),
+                Map.entry("Đánh dấu tất cả thông báo đã đọc", "markAllNotificationsRead"),
+                Map.entry("Gửi thông báo lên nhóm chat dự án 3: họp 9h", "sendChannelAnnouncement"),
+                Map.entry("Sửa role thành viên 8 trong dự án 3 thành MANAGER", "updateMemberRole"),
+                Map.entry("Di chuyển task 5 sang cột REVIEW trên kanban", "moveTaskKanban"),
+                Map.entry("Đưa task 5 vào sprint 2", "assignTaskToSprint"),
+                Map.entry("Thêm comment cho task 5: xem https://example.com/doc?id=1", "createTaskComment")
         );
 
         positiveCases.forEach((phrase, expectedTool) -> {
             assertThat(routing.isWriteIntent(phrase))
                     .as("isWriteIntent(raw) should be true for: %s", phrase)
+                    .isTrue();
+            assertThat(routing.route(phrase).requiresTools())
+                    .as("route(%s).requiresTools() must be true for write intent", phrase)
                     .isTrue();
             for (boolean expanded : List.of(false, true)) {
                 List<String> selected = registry.selectToolNames(phrase, expanded ? 40 : 30, expanded);
@@ -294,7 +311,22 @@ class ToolRegistryParityTest {
                 "Đừng tạo task tên 'JWT là gì'",
                 "Tạo task tên 'JWT là gì' nhưng đừng xóa dự án",
                 "tôi muốn hỏi cách tạo task",
-                "bạn nói rõ hướng dẫn xóa dự án"
+                "bạn nói rõ hướng dẫn xóa dự án",
+                "Tôi có thể xóa dự án 1 không?",
+                "Xóa dự án này được không?",
+                "Xóa dự án này có bị mất dữ liệu không?",
+                "Khi nào sprint 2 bắt đầu?",
+                "Task 5 đã hoàn thành chưa?",
+                "Ai được phân công task 5?",
+                "Task 5 đã được giao cho ai?",
+                "Ai đã nộp bài cho task 5?",
+                "Dự án nào sắp hoàn thành?",
+                "Lịch sử thay đổi trạng thái task 5",
+                "Xem các task đã hoàn thành",
+                "Can I delete project 1?",
+                "Should I archive this project?",
+                "Tạo task tên 'A' được không?",
+                "Tạo task 1 và giải thích quy trình"
         );
 
         Set<String> disallowedMutations = MUTATION_TOOLS.stream()

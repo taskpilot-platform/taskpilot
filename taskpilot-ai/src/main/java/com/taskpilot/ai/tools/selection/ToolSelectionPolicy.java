@@ -134,9 +134,11 @@ public class ToolSelectionPolicy {
                 }
             }
 
-            // Keyword matches
+            // Keyword matches (direct keyword relevance outweighs generic scope/priority bystanders)
             int kwMatches = KeywordMatcher.countMatches(normalized, meta.keywords());
-            score += kwMatches * 15;
+            if (kwMatches > 0) {
+                score += 30 + kwMatches * 35;
+            }
 
             // Must have an explicit relevance signal (keyword match or scope match) unless essential
             if (!meta.essential() && kwMatches == 0 && !scopeMatched) {
@@ -172,14 +174,47 @@ public class ToolSelectionPolicy {
     }
 
     private boolean matchesActionVerbFamily(String toolName, String normalized) {
-        if (toolName.startsWith("create")) {
+        if (toolName.startsWith("create") || toolName.startsWith("add")) {
             return KeywordMatcher.matchesAny(normalized, List.of("tao", "lap", "khoi tao", "them", "create", "add"));
         }
-        if (toolName.startsWith("patch")) {
-            return KeywordMatcher.matchesAny(normalized, List.of("sua", "chinh sua", "cap nhat", "doi ten", "doi han", "doi deadline", "doi trang thai", "rename", "update", "patch"));
+        if (toolName.startsWith("patch") || toolName.startsWith("update")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("sua", "chinh sua", "cap nhat", "doi", "thay doi", "rename", "update", "patch"));
         }
         if (toolName.startsWith("delete") || toolName.startsWith("remove")) {
-            return KeywordMatcher.matchesAny(normalized, List.of("xoa", "go bo", "delete", "remove"));
+            return KeywordMatcher.matchesAny(normalized, List.of("xoa", "go bo", "kick", "delete", "remove"));
+        }
+        if (toolName.startsWith("archive")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("archive", "luu tru"));
+        }
+        if (toolName.startsWith("restore")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("restore", "khoi phuc"));
+        }
+        if (toolName.startsWith("join")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("join", "tham gia"));
+        }
+        if (toolName.startsWith("leave")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("leave", "roi khoi"));
+        }
+        if (toolName.startsWith("move")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("move", "di chuyen", "kanban", "chuyen cot"));
+        }
+        if (toolName.startsWith("assign")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("assign", "reassign", "giao", "gan", "phan cong", "vao sprint", "dua vao sprint"));
+        }
+        if (toolName.startsWith("start")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("start", "bat dau"));
+        }
+        if (toolName.startsWith("complete")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("complete", "hoan thanh"));
+        }
+        if (toolName.startsWith("mark")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("danh dau", "mark read", "mark all read", "da doc"));
+        }
+        if (toolName.startsWith("send")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("gui thong bao", "dang thong bao", "broadcast", "announcement", "gui len kenh", "gui vao nhom"));
+        }
+        if (toolName.startsWith("schedule")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("dat lich", "len lich", "tao cuoc hop", "schedule meeting", "hen lich"));
         }
         if (toolName.startsWith("submit")) {
             return KeywordMatcher.matchesAny(normalized, List.of("nop", "gui duyet", "submit"));
@@ -188,7 +223,7 @@ public class ToolSelectionPolicy {
             return KeywordMatcher.matchesAny(normalized, List.of("rut", "huy nop", "withdraw"));
         }
         if (toolName.startsWith("review")) {
-            return KeywordMatcher.matchesAny(normalized, List.of("duyet", "cham diem", "self attest", "review"));
+            return KeywordMatcher.matchesAny(normalized, List.of("duyet", "cham diem", "self attest", "review task", "review submission"));
         }
         if (toolName.startsWith("reopen")) {
             return KeywordMatcher.matchesAny(normalized, List.of("mo lai", "reopen"));

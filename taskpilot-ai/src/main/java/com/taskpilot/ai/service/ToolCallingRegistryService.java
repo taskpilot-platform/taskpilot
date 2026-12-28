@@ -81,11 +81,11 @@ public class ToolCallingRegistryService {
         registerMutation("createProject", Set.of(ToolScope.PROJECT), List.of("create project", "tao du an", "lap project", "lap du an"), 30, false);
         registerMutation("updateProject", Set.of(ToolScope.PROJECT), List.of("update project", "cap nhat du an"), 20, false);
         registerMutation("patchProject", Set.of(ToolScope.PROJECT), List.of("update project", "cap nhat du an", "sua du an", "deadline project", "doi han du an"), 45, false);
-        registerMutation("archiveProject", Set.of(ToolScope.PROJECT), List.of("archive", "luu tru"), 10, false);
+        registerMutation("archiveProject", Set.of(ToolScope.PROJECT), List.of("archive", "luu tru", "luu tru du an", "luu tru project"), 10, false);
         registerMutation("restoreProject", Set.of(ToolScope.PROJECT), List.of("restore", "khoi phuc", "khôi phục", "khoi phuc du an", "khôi phục dự án", "restore project"), 50, false);
         registerMutation("deleteProject", Set.of(ToolScope.PROJECT), List.of("delete project", "xoa du an", "xóa dự án"), 45, false);
-        registerMutation("joinProject", Set.of(ToolScope.PROJECT), List.of("join", "tham gia"), 10, false);
-        registerMutation("leaveProject", Set.of(ToolScope.PROJECT), List.of("leave", "roi khoi"), 10, false);
+        registerMutation("joinProject", Set.of(ToolScope.PROJECT), List.of("join", "tham gia", "tham gia du an", "tham gia project"), 10, false);
+        registerMutation("leaveProject", Set.of(ToolScope.PROJECT), List.of("leave", "roi khoi", "roi khoi du an", "roi khoi project"), 10, false);
         registerMutation("createProjectLabel", Set.of(ToolScope.PROJECT), List.of("create label", "tao nhan", "tạo nhãn", "tao label", "tạo label", "them nhan", "thêm nhãn"), 50, false);
         registerMutation("deleteProjectLabel", Set.of(ToolScope.PROJECT), List.of("delete label", "xoa nhan"), 10, false);
         register("getUpcomingProjects", Set.of(ToolScope.PROJECT), List.of("upcoming", "sap den", "deadline"), 20, false);
@@ -107,7 +107,7 @@ public class ToolCallingRegistryService {
         registerMutation("patchTask", Set.of(ToolScope.TASK, ToolScope.ASSIGNMENT), List.of("update task", "cap nhat cong viec", "sua task", "deadline", "due date", "han chot", "hạn chót", "doi han", "đổi hạn", "reassign", "phan cong lai", "phân công lại", "assign", "giao task", "gan cho", "giao cho", "gán task", "phân công"), 65, false);
         registerMutation("updateTaskStatus", Set.of(ToolScope.TASK), List.of("status", "trang thai", "hoan thanh", "done", "todo", "chuyen", "chuyen trang thai", "chuyen sang"), 40, false);
         registerMutation("deleteTask", Set.of(ToolScope.TASK), List.of("delete task", "xoa task"), 45, false);
-        registerMutation("moveTaskKanban", Set.of(ToolScope.TASK, ToolScope.PROJECT), List.of("move", "kanban", "board", "chuyen"), 20, false);
+        registerMutation("moveTaskKanban", Set.of(ToolScope.TASK, ToolScope.PROJECT), List.of("move", "kanban", "board", "chuyen", "di chuyen", "cot", "chuyen cot"), 20, false);
 
         // SPRINT
         register("getSprintsByProject", Set.of(ToolScope.SPRINT, ToolScope.PROJECT, ToolScope.TASK), List.of("sprint", "chu ky", "danh sach sprint"), 40, false);
@@ -119,7 +119,7 @@ public class ToolCallingRegistryService {
         registerMutation("deleteSprint", Set.of(ToolScope.SPRINT), List.of("delete sprint", "xoa sprint"), 45, false);
         registerMutation("startSprint", Set.of(ToolScope.SPRINT), List.of("start", "bat dau"), 30, false);
         registerMutation("completeSprint", Set.of(ToolScope.SPRINT), List.of("complete", "hoan thanh"), 30, false);
-        registerMutation("assignTaskToSprint", Set.of(ToolScope.SPRINT, ToolScope.TASK), List.of("assign sprint", "dua vao sprint"), 30, false);
+        registerMutation("assignTaskToSprint", Set.of(ToolScope.SPRINT, ToolScope.TASK), List.of("assign sprint", "dua vao sprint", "vao sprint", "chuyen vao sprint", "dua task"), 30, false);
 
         // COMMENT
         register("getMyTaskComments", Set.of(ToolScope.COMMENT, ToolScope.TASK, ToolScope.GENERAL), List.of("my comments", "comment cua toi", "comment cua minh", "binh luan cua toi", "binh luận của tôi", "toi da comment", "cmt", "comment của tôi", "comment của mình", "binh luan", "comment", "binh luan cua tui", "comment cua tui"), 60, false);
@@ -132,14 +132,14 @@ public class ToolCallingRegistryService {
         // NOTIFICATION
         register("getMyNotifications", Set.of(ToolScope.NOTIFICATION, ToolScope.GENERAL), List.of("notification", "notifications", "unread", "thong bao", "thông báo", "chua doc", "chưa đọc", "tb", "ch"), 60, false);
         register("getUnreadNotificationCount", Set.of(ToolScope.NOTIFICATION, ToolScope.GENERAL), List.of("unread count", "so thong bao", "số thông báo", "bao nhieu thong bao", "chua doc", "chưa đọc", "tb", "ch"), 50, false);
-        registerMutation("markNotificationRead", Set.of(ToolScope.NOTIFICATION), List.of("mark read", "da doc", "đã đọc", "doc thong bao", "đọc thông báo"), 50, false);
-        registerMutation("markAllNotificationsRead", Set.of(ToolScope.NOTIFICATION), List.of("mark all read", "doc tat ca thong bao", "đọc tất cả thông báo", "tat ca da doc"), 50, false);
+        registerMutation("markNotificationRead", Set.of(ToolScope.NOTIFICATION), List.of("mark read", "da doc", "đã đọc", "doc thong bao", "đọc thông báo", "danh dau"), 50, false);
+        registerMutation("markAllNotificationsRead", Set.of(ToolScope.NOTIFICATION), List.of("mark all read", "doc tat ca thong bao", "đọc tất cả thông báo", "tat ca da doc", "tat ca thong bao", "danh dau tat ca"), 50, false);
 
         // MEMBER / ASSIGNMENT / AHP
         register("queryProjectMembers", Set.of(ToolScope.MEMBER, ToolScope.PROJECT), List.of("member", "thanh vien"), 40, false);
         register("getMemberWorkload", Set.of(ToolScope.MEMBER, ToolScope.PROJECT), List.of("workload", "khoi luong", "ban"), 30, false);
         register("getMemberWorkloadByMemberId", Set.of(ToolScope.MEMBER), List.of("workload", "khoi luong"), 20, false);
-        registerMutation("updateMemberRole", Set.of(ToolScope.MEMBER, ToolScope.PROJECT), List.of("role", "vai tro", "quyen"), 20, false);
+        registerMutation("updateMemberRole", Set.of(ToolScope.MEMBER, ToolScope.PROJECT), List.of("role", "vai tro", "quyen", "sua role", "doi role", "doi vai tro", "cap nhat vai tro"), 20, false);
         registerMutation("removeMember", Set.of(ToolScope.MEMBER, ToolScope.PROJECT), List.of("remove member", "xoa thanh vien", "kick"), 20, false);
         register("searchSystemSkills", Set.of(ToolScope.MEMBER, ToolScope.AHP, ToolScope.ASSIGNMENT), List.of("skill", "ky nang"), 30, false);
         registerMutation("createSystemSkill", Set.of(ToolScope.MEMBER, ToolScope.GENERAL), List.of("create system skill", "tao system skill", "tao ky nang he thong", "thêm skill hệ thống", "tạo skill", "thêm skill", "tạo kỹ năng", "thêm kỹ năng"), 55, false);
