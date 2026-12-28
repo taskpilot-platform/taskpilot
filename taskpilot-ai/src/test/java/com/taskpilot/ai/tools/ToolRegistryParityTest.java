@@ -1,5 +1,6 @@
 package com.taskpilot.ai.tools;
 
+import com.taskpilot.ai.service.AiToolAccessPolicy;
 import com.taskpilot.ai.service.SmartRoutingService;
 import com.taskpilot.ai.service.ToolCallingRegistryService;
 import com.taskpilot.ai.service.ToolMeta;
@@ -19,9 +20,41 @@ import static org.mockito.Mockito.mock;
 
 class ToolRegistryParityTest {
 
-    @SuppressWarnings("unchecked")
-    @Test
-    void everyDeclaredToolHasRegistryMetadataAndWorkflowMutationsRequireWriteIntent() {
+    private static final Set<String> MUTATION_TOOLS = Set.of(
+            "createProject", "updateProject", "patchProject", "archiveProject", "restoreProject", "deleteProject",
+            "joinProject", "leaveProject", "createProjectLabel", "deleteProjectLabel",
+            "createTask", "createSuccessorTask", "submitTaskWork", "withdrawTaskSubmission",
+            "reviewTaskSubmission", "reopenTask", "supersedeTaskEvaluation",
+            "updateTask", "patchTask", "updateTaskStatus", "deleteTask", "moveTaskKanban",
+            "createSprint", "updateSprint", "patchSprint", "deleteSprint", "startSprint", "completeSprint", "assignTaskToSprint",
+            "createTaskComment", "updateTaskComment", "patchTaskComment", "deleteTaskComment",
+            "markNotificationRead", "markAllNotificationsRead",
+            "updateMemberRole", "removeMember",
+            "createSystemSkill", "patchSystemSkill", "deleteSystemSkill",
+            "addMySkill", "patchMySkill", "deleteMySkill",
+            "updateTaskRequiredSkills", "assignTaskToMember", "assignTaskToMemberByName", "recommendAndAssignTask",
+            "confirmPendingAction", "cancelPendingAction",
+            "sendChannelAnnouncement",
+            "scheduleMeeting", "createTasksFromMeetingActionItems"
+    );
+
+    private static final Set<String> READ_ONLY_TOOLS = Set.of(
+            "queryProjects", "getProjectStatus", "getProjectLabels", "getUpcomingProjects", "findProjectsDue",
+            "searchProjectKnowledge",
+            "getTaskDetails", "queryTasks", "getSubtasks",
+            "getSprintsByProject", "getSprintBacklog", "getSprintBoard",
+            "getMyTaskComments", "getTaskComments",
+            "getMyNotifications", "getUnreadNotificationCount",
+            "queryProjectMembers", "getMemberWorkload", "getMemberWorkloadByMemberId",
+            "searchSystemSkills", "getMySkills",
+            "recommendAssignmentCandidates", "recommendTaskAssignmentCandidates",
+            "smartQuery",
+            "listProjectFiles", "getProjectFileDetails", "searchProjectFiles", "getProjectFileLink",
+            "getChannelMessages", "searchChatMessages",
+            "listProjectMeetings", "getMeetingDetails", "summarizeMeeting"
+    );
+
+    private ToolCallingRegistryService createRegistryWithRealRouting() {
         TaskPilotAiTools tools = new TaskPilotAiTools(
                 mock(ProjectAiTools.class),
                 mock(TaskAiTools.class),
@@ -36,9 +69,23 @@ class ToolRegistryParityTest {
                 mock(ChatAiTools.class),
                 mock(MeetingAiTools.class)
         );
+        SmartRoutingService realRouting = new SmartRoutingService(
+                null, null, null, null, null, null, null, null,
+                null, null,
+                null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null,
+                null, null, null, null
+        );
         ToolCallingRegistryService registry = new ToolCallingRegistryService(
-                tools, mock(SmartRoutingService.class), new ToolSelectionPolicy());
+                tools, realRouting, new ToolSelectionPolicy());
         registry.init();
+        return registry;
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void everyDeclaredToolHasExactReadWriteClassificationAndWorkflowMutationsRequireWriteIntent() {
+        ToolCallingRegistryService registry = createRegistryWithRealRouting();
 
         List<String> declared = registry.toolSpecifications().stream()
                 .map(ToolSpecification::name)
@@ -47,9 +94,23 @@ class ToolRegistryParityTest {
 
         assertThat(metadata).isNotNull();
         assertThat(metadata.keySet()).containsAll(declared);
+        // Partition covers every declared tool without gaps or overlaps.
+        assertThat(MUTATION_TOOLS).doesNotContainAnyElementsOf(READ_ONLY_TOOLS);
+        assertThat(metadata.keySet()).containsExactlyInAnyOrderElementsOf(
+                new java.util.HashSet<>(java.util.stream.Stream.concat(MUTATION_TOOLS.stream(), READ_ONLY_TOOLS.stream()).toList()));
 
-        // Workflow mutation tools must stay non-essential and non-readOnly so read queries never offer them.
-        ToolSelectionPolicy policy = new ToolSelectionPolicy();
+        AiToolAccessPolicy policyProbe = new AiToolAccessPolicy(null, null, null, null);
+        for (String name : MUTATION_TOOLS) {
+            ToolMeta meta = metadata.get(name);
+            assertThat(meta.readOnly()).as("Mutation tool %s must not be readOnly", name).isFalse();
+            assertThat(meta.cacheable()).as("Mutation tool %s must not be cacheable", name).isFalse();
+            assertThat(policyProbe.cacheable(name)).as("Runtime cache allowlist must exclude mutation %s", name).isFalse();
+        }
+        for (String name : READ_ONLY_TOOLS) {
+            ToolMeta meta = metadata.get(name);
+            assertThat(meta.readOnly()).as("Read-only tool %s must stay readOnly", name).isTrue();
+        }
+
         List<String> workflowTools = List.of(
                 "submitTaskWork",
                 "withdrawTaskSubmission",
@@ -58,13 +119,10 @@ class ToolRegistryParityTest {
                 "supersedeTaskEvaluation"
         );
         for (String name : workflowTools) {
-            ToolMeta meta = metadata.get(name);
-            assertThat(meta).as("Metadata for %s", name).isNotNull();
-            assertThat(meta.essential()).as("%s must not be essential", name).isFalse();
-            assertThat(meta.readOnly()).as("%s must not be readOnly", name).isFalse();
+            assertThat(metadata.get(name).essential()).as("%s must not be essential", name).isFalse();
         }
 
-        List<String> readSelection = policy.selectTools(
+        List<String> readSelection = new ToolSelectionPolicy().selectTools(
                 "xem danh sach task trong du an",
                 metadata,
                 Set.of(ToolScope.TASK, ToolScope.PROJECT),
@@ -73,5 +131,82 @@ class ToolRegistryParityTest {
                 1L
         );
         assertThat(readSelection).doesNotContainAnyElementsOf(workflowTools);
+    }
+
+    @Test
+    void naturalVietnameseAndWorkflowPhrasesSelectExpectedToolsThroughRealRouting() {
+        ToolCallingRegistryService registry = createRegistryWithRealRouting();
+        SmartRoutingService routing = (SmartRoutingService) ReflectionTestUtils.getField(registry, "smartRoutingService");
+
+        Map<String, String> positiveCases = Map.ofEntries(
+                Map.entry("Self attest task 42", "reviewTaskSubmission"),
+                Map.entry("duyệt bài task 42", "reviewTaskSubmission"),
+                Map.entry("chấm điểm task 42", "reviewTaskSubmission"),
+                Map.entry("gửi duyệt bài này", "submitTaskWork"),
+                Map.entry("nộp bài giúp tôi", "submitTaskWork"),
+                Map.entry("rút bài nộp task 42", "withdrawTaskSubmission"),
+                Map.entry("hủy nộp task 42", "withdrawTaskSubmission"),
+                Map.entry("mở lại task 42", "reopenTask"),
+                Map.entry("sửa đánh giá task 42", "supersedeTaskEvaluation"),
+                Map.entry("lập giùm tôi 1 cái project", "createProject"),
+                Map.entry("xóa cái dự án này đi", "deleteProject")
+        );
+
+        positiveCases.forEach((phrase, expectedTool) -> {
+            assertThat(routing.isWriteIntent(routing.normalize(phrase)))
+                    .as("isWriteIntent should be true for: %s", phrase)
+                    .isTrue();
+            List<String> selected = registry.selectToolNames(phrase, 30, false);
+            assertThat(selected)
+                    .as("selectToolNames(%s) should include %s", phrase, expectedTool)
+                    .contains(expectedTool);
+            // Confirmation/cancel controls must always remain available for HITL safety.
+            assertThat(selected).contains("confirmPendingAction", "cancelPendingAction");
+        });
+    }
+
+    @Test
+    void falsePositivesNegationsExamplesAndMixedQueriesStayReadOnly() {
+        ToolCallingRegistryService registry = createRegistryWithRealRouting();
+        SmartRoutingService routing = (SmartRoutingService) ReflectionTestUtils.getField(registry, "smartRoutingService");
+
+        List<String> nonWriteCases = List.of(
+                "tìm người phù hợp cho task 42",
+                "xem tin nhắn gần đây trong dự án 3",
+                "danh sách nhân viên của dự án 3",
+                "xem danh sách task chưa được giao",
+                "đừng xóa dự án này",
+                "không tạo project mới",
+                "chưa cần sửa task 42",
+                "cho ví dụ tạo project",
+                "hướng dẫn xóa dự án",
+                "cách tạo dự án là gì",
+                "có nên xóa dự án không",
+                "quy trình duyệt task là gì",
+                "đừng tạo project, chỉ liệt kê danh sách dự án thôi",
+                "liệt kê task và giải thích cách xóa dự án"
+        );
+
+        for (String phrase : nonWriteCases) {
+            assertThat(routing.isWriteIntent(routing.normalize(phrase)))
+                    .as("isWriteIntent must stay false for: %s", phrase)
+                    .isFalse();
+            List<String> selected = registry.selectToolNames(phrase, 30, false);
+            assertThat(selected)
+                    .as("non-write phrase '%s' must not offer destructive/workflow mutation tools", phrase)
+                    .doesNotContain("createProject", "deleteProject", "createProjectLabel", "deleteProjectLabel",
+                            "reviewTaskSubmission", "submitTaskWork", "withdrawTaskSubmission",
+                            "reopenTask", "supersedeTaskEvaluation", "scheduleMeeting");
+        }
+    }
+
+    @Test
+    void selectToolNamesHonorsSmallerExplicitMaxAndCapsLargeRequestsAtPolicyLimit() {
+        ToolCallingRegistryService registry = createRegistryWithRealRouting();
+        String query = "xem danh sách task và file trong dự án 3";
+
+        assertThat(registry.selectToolNames(query, 5, false).size()).isLessThanOrEqualTo(5);
+        assertThat(registry.selectToolNames(query, 30, false).size()).isLessThanOrEqualTo(ToolSelectionPolicy.DEFAULT_MAX_TOOLS);
+        assertThat(registry.selectToolNames(query, 40, true).size()).isLessThanOrEqualTo(ToolSelectionPolicy.EXPANDED_MAX_TOOLS);
     }
 }

@@ -1,6 +1,19 @@
 # Trạng thái bàn giao remediation
 
-## Cập nhật hiện tại — 28/12/2026, Task 9 Drift Guards & kiểm kê dữ liệu thực P9 (`chore/drift-guards`)
+## Cập nhật hiện tại — 28/12/2026 (vòng 2), xử lý 3 finding từ Codex Review Support (`chore/drift-guards`)
+
+- **Phạm vi:** Adaptive P9 đang **tạm gác**. Giữ nguyên nhánh `chore/drift-guards` (không push/merge/deploy, không thêm hardcode FE, không tạo `V55`, không ghi DB prod).
+- **Ba fix tối thiểu (RED runtime → GREEN):**
+  1. **Tool selection & metadata (`SmartRoutingService.isWriteIntent`, `ToolCallingRegistryService`, `ToolSelectionPolicy`):** thêm guard phủ định/ví dụ/hướng dẫn/câu hỏi hỗn hợp và Action×Entity word-boundary (không match `nhan`/`hop` trần tránh `xác nhận`/`tin nhắn`/`nhân viên`/`phù hợp`); bổ sung keyword P5 workflow (`self attest`, `duyệt bài`, `chấm điểm task`, `gửi duyệt`, `rút bài nộp`, `hủy nộp`, `sửa đánh giá`); chuyển đủ 52 mutation tools sang `registerMutation(..., false, false, false)` (33 read-only giữ nguyên `true`, tổng 85; ghi chú `AiToolAccessPolicy.CACHED` vốn có allowlist read-only riêng nên không suy diễn mutation từng bị cache thật); honor `requestedMaxTools` (cap `12`/`15`) và verb-family alignment bonus (`+40`). *(Lưu ý: `"Gửi duyệt task 42"` vốn đã match `"duyet task"`, không phải false-positive cũ.)*
+  2. **FE catalog race & stale `remove-invalid` (`AdminSettingsPage.tsx`):** thêm `catalogRequestIdRef` + `isMountedRef` + cleanup unmount, guard mọi write/`catch`/`finally`, reset stale catalog khi mở/đóng dialog và khóa `remove-invalid-models-btn` khi refresh/error/null.
+  3. **Empty-chain routing fail-closed (`SmartRoutingService`, `TimeoutFallbackHandler`):** cả 5 routing getters trả `null` + `WARN` khi chain lọc rỗng (không fallback raw startup bean); `forceTextOnlyResponse` khi `textModel == null` kết thúc sạch `MODEL_CANDIDATES_EXHAUSTED` thay vì NPE. *(Ghi chú: raw fallback tồn tại từ trước patch và chỉ xảy ra khi chain lọc rỗng / state thay đổi / gọi getter trực tiếp.)*
+- **Final gates trên `chore/drift-guards` (0 `@Disabled`/`it.fails`/`skip`):**
+  - BE `clean verify` (`RUN_ID=drift-review-fixes-20261228T1008Z`): **`916/916 PASS`, `176` suites, `0` failures/errors/skipped** (`contracts` 49, `infrastructure` 124, `users` 59, `ai` 336, `projects` 164, `app` 184; JAR SHA-256 `A8183210A7ABC192B38F4D0E2194F40AE407A5C20B948E9718A74650E6BD04ED`).
+  - `verify_integration.py`: **`34/34 PASS`**. `verify_phase.py` (**P0–P7, P9, P10**): **ALL PASS**.
+  - FE: strict ESLint **`0/0`**, Vitest **`262/262` (`51/51` files)**, build **`PASS` (`DEMO_CHUNKS=0`, `12.45s`)**, isolated Chromium **`183/183 PASS` (`2.5m`, `0` retries)**.
+  - Chi tiết: `D:/HK6-UIT/DA1/docs/superpowers/evidence/2026-12-28-drift-guards/CLOSURE.md`.
+
+## Mốc vòng 1 — 28/12/2026, Task 9 Drift Guards & kiểm kê dữ liệu thực P9 (`chore/drift-guards`)
 
 - **Phân biệt mốc (đính chính các dòng lịch sử bên dưới):**
   - **Adaptive P9 (`grid-search-alpha21-v1` — batch 1-D grid search, không phải OGD):** ĐÃ triển khai, kiểm chứng và merge ([BE #68](https://github.com/taskpilot-platform/taskpilot/pull/68), [FE #28](https://github.com/taskpilot-platform/taskpilot-frontend/pull/28)). Kiểm kê read-only Supabase ngày 28/12 xác nhận **`DATA_INSUFFICIENT`** (`0/20` TRAIN, `0/5` VALIDATION mẫu thực đủ điều kiện; 26 snapshot cũ đều có dấu hiệu backfill trước ngày tạo dự án 405 `2026-12-03` và lệch `BENCHMARK_BENEFIT` / `{0.45,0.30,0.25}`; 3 snapshot `2026-12-04` chưa có decision/outcome). Chi tiết: `D:/HK6-UIT/DA1/docs/superpowers/evidence/2026-12-28-drift-guards/p9-real-data-inventory.md`. Cờ runtime `AI_ADAPTIVE_LEARNING_ENABLED` trên HF Spaces chưa truy cập được (`YAML default=false`, local `.env` không đặt).

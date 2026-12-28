@@ -573,6 +573,8 @@ public class SmartRoutingService {
                     return resolved;
                 }
             }
+            log.warn("[SmartRouting] Candidate chain yielded no usable model for type={} (requiresTools={}); failing closed",
+                    type, requiresTools);
         } catch (Exception e) {
             log.warn("[SmartRouting] Failed to resolve model via candidateChain(requiresTools={}): {}", requiresTools, e.getMessage());
         }
@@ -634,51 +636,23 @@ public class SmartRoutingService {
     }
 
     public StreamingChatModel getFallbackModel() {
-        StreamingChatModel resolved = resolveModelByPriority("fallback");
-        if (resolved != null) return resolved;
-        if (openRouterEnabled && openRouterReasoningModel != null) {
-            return openRouterReasoningModel;
-        }
-        if (groqEnabled && groqOssReasoningModel != null) {
-            return groqOssReasoningModel;
-        }
-        return geminiPrimaryModel;
+        return resolveModelByPriority("fallback");
     }
 
     public StreamingChatModel getPrimaryModel() {
-        StreamingChatModel resolved = resolveModelByPriority("primary");
-        if (resolved != null) return resolved;
-        return geminiPrimaryModel;
+        return resolveModelByPriority("primary");
     }
 
     public StreamingChatModel getReasoningModel() {
-        StreamingChatModel resolved = resolveModelByPriority("reasoning");
-        if (resolved != null) return resolved;
-        if (groqEnabled && groqOssReasoningModel != null) {
-            return groqOssReasoningModel;
-        }
-        return geminiPrimaryModel;
+        return resolveModelByPriority("reasoning");
     }
 
     public StreamingChatModel getReasoningTextModel() {
-        StreamingChatModel resolved = resolveModelByPriority("reasoning_text");
-        if (resolved != null) return resolved;
-        if (groqEnabled && groqOssReasoningTextModel != null) {
-            return groqOssReasoningTextModel;
-        }
-        return geminiPrimaryModel;
+        return resolveModelByPriority("reasoning_text");
     }
 
     public StreamingChatModel getFallbackTextModel() {
-        StreamingChatModel resolved = resolveModelByPriority("fallback_text");
-        if (resolved != null) return resolved;
-        if (openRouterEnabled && openRouterReasoningFallback1Model != null) {
-            return openRouterReasoningFallback1Model;
-        }
-        if (groqEnabled && groqOssReasoningTextModel != null) {
-            return groqOssReasoningTextModel;
-        }
-        return geminiPrimaryModel;
+        return resolveModelByPriority("fallback_text");
     }
 
     public StreamingChatModel getTextModel(String modelName) {
@@ -849,6 +823,18 @@ public class SmartRoutingService {
                          .replace("gan day", "ganday");
     }
 
+    private static final java.util.regex.Pattern NEGATED_WRITE_PATTERN = java.util.regex.Pattern.compile(
+            "\\b(dung|khong|khong duoc|khong can|khong nen|chua can|chua muon|chua nen|do not|don t|never)\\s+(?:[a-z0-9]+\\s+){0,2}"
+                    + "(tao|lap|them|xoa|sua|cap nhat|chinh sua|doi|gan|giao|phan cong|nop|gui duyet|rut|huy|duyet|cham diem|mo lai|danh gia|create|add|delete|remove|update|patch|assign|submit|withdraw|review|reopen|supersede|schedule|confirm|archive|restore)\\b");
+
+    private static final java.util.regex.Pattern NON_MUTATION_INQUIRY_PATTERN = java.util.regex.Pattern.compile(
+            "\\b(cho vi du|vi du|giai thich|huong dan|quy trinh|cach|lam sao|co nen|nhu the nao|la gi|can nhung gi)\\b");
+
+    private static final java.util.regex.Pattern ACTION_ENTITY_WRITE_PATTERN = java.util.regex.Pattern.compile(
+            "\\b(tao|lap|khoi tao|them|create|add|xoa|go bo|delete|remove|sua|chinh sua|cap nhat|doi|thay doi|update|patch|edit|rename|archive|restore|khoi phuc|nop|gui duyet|rut|huy nop|duyet|cham diem|mo lai|self attest)\\b"
+                    + "(?:\\s+[a-z0-9]+){0,5}\\s+"
+                    + "\\b(project|du an|task|cong viec|nhiem vu|subtask|sprint|chu ky|comment|binh luan|label|skill|ky nang|member|thanh vien|meeting|cuoc hop|lich hop|bai nop|submission|evaluation|danh gia)\\b");
+
     public boolean isWriteIntent(String normalizedMsg) {
         if (normalizedMsg == null || normalizedMsg.isBlank()) {
             return false;
@@ -863,6 +849,16 @@ public class SmartRoutingService {
             return false;
         }
 
+        // Exclude negated requests, examples, guides, explanations, and hypothetical questions.
+        if (NEGATED_WRITE_PATTERN.matcher(normalizedMsg).find()
+                || NON_MUTATION_INQUIRY_PATTERN.matcher(normalizedMsg).find()) {
+            return false;
+        }
+
+        if (ACTION_ENTITY_WRITE_PATTERN.matcher(normalizedMsg).find()) {
+            return true;
+        }
+
         List<String> writeKeywords = List.of(
             "tao moi", "tao du an", "tao task", "tao sprint", "tao comment", "tao binh luan",
             "tao project", "create project", "tao nhan", "them nhan", "xoa nhan", "tao cong viec",
@@ -871,7 +867,7 @@ public class SmartRoutingService {
             "them moi", "them du an", "them task", "them sprint", "them comment", "them binh luan", "them ky nang", "them skill", "them member", "them thanh vien", "them vao",
             "them mot", "them con", "them subtask",
             "create", "add", "post", "viet comment", "viet binh luan", "viet mo ta",
-            "cap nhat", "chinh sua", "sua task", "sua du an", "sua sprint", "sua comment", "sua binh luan", "sua skill", "sua ky nang", "sua lai",
+            "cap nhat", "chinh sua", "sua task", "sua du an", "sua sprint", "sua comment", "sua binh luan", "sua skill", "sua ky nang", "sua lai", "sua danh gia",
             "doi ten", "doi mo ta", "doi han", "doi deadline", "doi level", "doi vai tro", "doi trang thai", "thay doi deadline", "thay doi han", "thay doi trang thai",
             "update", "patch", "change",
             "xoa task", "xoa du an", "xoa sprint", "xoa comment", "xoa binh luan", "xoa ky nang", "xoa skill", "xoa member", "xoa thanh vien", "xoa bo", "delete", "remove", "archive", "restore",
@@ -884,20 +880,11 @@ public class SmartRoutingService {
             "danh dau doc", "doc het thong bao", "doc tat ca thong bao", "doc het", "doc tat ca", "mark read", "mark as read", "read all",
             "tang level", "tang skill", "tang ky nang", "tang cap", "tang len", "giam level", "giam skill", "giam ky nang", "giam cap", "giam di", "giam xuong", "nang level", "nang skill", "nang ky nang", "nang cap", "nang len", "ha level", "ha skill", "ha ky nang", "ha cap", "ha xuong",
             "confirm", "xac nhan", "huy bo", "cancel",
-            "nop bai", "nop task", "submit", "withdraw", "rut lai",
-            "reopen", "mo lai", "supersede", "duyet task", "review task"
+            "nop bai", "nop task", "gui duyet", "submit", "withdraw", "rut lai", "rut bai nop", "huy nop",
+            "reopen", "mo lai", "supersede", "duyet task", "duyet bai", "review task", "self attest", "cham diem task"
         );
         for (String kw : writeKeywords) {
-            if (normalizedMsg.contains(kw)) {
-                return true;
-            }
-        }
-        
-        List<String> singleWriteWords = List.of(
-            "confirm", "cancel", "delete", "remove", "create", "add", "patch", "update"
-        );
-        for (String word : singleWriteWords) {
-            if (normalizedMsg.matches(".*\\b" + word + "\\b.*")) {
+            if (java.util.regex.Pattern.compile("\\b" + java.util.regex.Pattern.quote(kw) + "\\b").matcher(normalizedMsg).find()) {
                 return true;
             }
         }

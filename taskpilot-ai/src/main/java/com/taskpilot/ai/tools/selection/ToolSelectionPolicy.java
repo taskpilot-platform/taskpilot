@@ -43,8 +43,20 @@ public class ToolSelectionPolicy {
             boolean isWriteIntent,
             boolean expanded,
             Long currentProjectId) {
+        return selectTools(message, allTools, detectedScopes, isWriteIntent, expanded, currentProjectId, 0);
+    }
 
-        int maxTools = expanded ? EXPANDED_MAX_TOOLS : DEFAULT_MAX_TOOLS;
+    public List<String> selectTools(
+            String message,
+            Map<String, ToolMeta> allTools,
+            Set<ToolScope> detectedScopes,
+            boolean isWriteIntent,
+            boolean expanded,
+            Long currentProjectId,
+            int requestedMaxTools) {
+
+        int policyCap = expanded ? EXPANDED_MAX_TOOLS : DEFAULT_MAX_TOOLS;
+        int maxTools = requestedMaxTools > 0 ? Math.min(requestedMaxTools, policyCap) : policyCap;
         String normalized = KeywordMatcher.normalize(message);
 
         Set<String> selected = new LinkedHashSet<>();
@@ -131,9 +143,12 @@ public class ToolSelectionPolicy {
                 continue;
             }
 
-            // Write intent boost
+            // Write intent boost plus verb-family alignment for natural phrasing (e.g. "lập giùm tôi 1 cái project")
             if (isWriteIntent && !meta.readOnly()) {
                 score += 25;
+                if (matchesActionVerbFamily(name, normalized)) {
+                    score += 40;
+                }
             }
 
             scoredList.add(new ScoredCandidate(name, score));
@@ -154,6 +169,31 @@ public class ToolSelectionPolicy {
                 selected.size(), maxTools, normalized.length() > 50 ? normalized.substring(0, 50) + "..." : normalized, selected);
 
         return new ArrayList<>(selected);
+    }
+
+    private boolean matchesActionVerbFamily(String toolName, String normalized) {
+        if (toolName.startsWith("create")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("tao", "lap", "khoi tao", "them", "create", "add"));
+        }
+        if (toolName.startsWith("delete") || toolName.startsWith("remove")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("xoa", "go bo", "delete", "remove"));
+        }
+        if (toolName.startsWith("submit")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("nop", "gui duyet", "submit"));
+        }
+        if (toolName.startsWith("withdraw")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("rut", "huy nop", "withdraw"));
+        }
+        if (toolName.startsWith("review")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("duyet", "cham diem", "self attest", "review"));
+        }
+        if (toolName.startsWith("reopen")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("mo lai", "reopen"));
+        }
+        if (toolName.startsWith("supersede")) {
+            return KeywordMatcher.matchesAny(normalized, List.of("sua danh gia", "cap nhat danh gia", "supersede"));
+        }
+        return false;
     }
 
     private record ScoredCandidate(String name, int score) {}

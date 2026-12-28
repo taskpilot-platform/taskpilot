@@ -146,4 +146,57 @@ class RoutingFilterParityTest {
         assertThat(routingService.getModelByProviderAndName("GITHUB", "some-model", "reasoning"))
                 .isNull();
     }
+
+    @Test
+    void allGettersFailClosedReturningNullWhenDbPriorityContainsOnlyBlockedModels() {
+        Map<String, Object> blockedOnly = Map.of("models", List.of(
+                Map.of("provider", "OPENROUTER", "model", "openai/gpt-oss-120b:free")
+        ));
+        when(systemSettingPort.findJsonObjectByKey("ai.model_priority")).thenReturn(Optional.of(blockedOnly));
+
+        assertThat(routingService.candidateChain(false)).isEmpty();
+        assertThat(routingService.candidateChain(true)).isEmpty();
+
+        assertThat(routingService.getPrimaryModel()).isNull();
+        assertThat(routingService.getReasoningModel()).isNull();
+        assertThat(routingService.getFallbackModel()).isNull();
+        assertThat(routingService.getReasoningTextModel()).isNull();
+        assertThat(routingService.getFallbackTextModel()).isNull();
+        assertThat(routingService.getTextModel("openai/gpt-oss-120b")).isNull();
+    }
+
+    @Test
+    void allGettersFailClosedWhenNoProviderKeysAreAvailable() {
+        when(aiModelConfig.hasConfiguredKeys("GROQ")).thenReturn(Optional.of(false));
+        when(aiModelConfig.hasConfiguredKeys("GEMINI")).thenReturn(Optional.of(false));
+        when(aiModelConfig.hasConfiguredKeys("OPENROUTER")).thenReturn(Optional.of(false));
+        when(systemSettingPort.findJsonObjectByKey("ai.model_priority")).thenReturn(Optional.empty());
+
+        assertThat(routingService.candidateChain(false)).isEmpty();
+        assertThat(routingService.candidateChain(true)).isEmpty();
+
+        assertThat(routingService.getPrimaryModel()).isNull();
+        assertThat(routingService.getReasoningModel()).isNull();
+        assertThat(routingService.getFallbackModel()).isNull();
+        assertThat(routingService.getReasoningTextModel()).isNull();
+        assertThat(routingService.getFallbackTextModel()).isNull();
+    }
+
+    @Test
+    void allGettersFailClosedWhenAllProvidersAreDisabled() {
+        ReflectionTestUtils.setField(routingService, "groqEnabled", false);
+        ReflectionTestUtils.setField(routingService, "openRouterEnabled", false);
+        ReflectionTestUtils.setField(routingService, "geminiModelName", "");
+        ReflectionTestUtils.setField(routingService, "useGeminiForTools", false);
+        when(systemSettingPort.findJsonObjectByKey("ai.model_priority")).thenReturn(Optional.empty());
+
+        assertThat(routingService.candidateChain(false)).isEmpty();
+        assertThat(routingService.candidateChain(true)).isEmpty();
+
+        assertThat(routingService.getPrimaryModel()).isNull();
+        assertThat(routingService.getReasoningModel()).isNull();
+        assertThat(routingService.getFallbackModel()).isNull();
+        assertThat(routingService.getReasoningTextModel()).isNull();
+        assertThat(routingService.getFallbackTextModel()).isNull();
+    }
 }
