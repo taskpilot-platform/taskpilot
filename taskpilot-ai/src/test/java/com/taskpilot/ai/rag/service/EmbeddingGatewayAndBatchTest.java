@@ -150,6 +150,15 @@ class EmbeddingGatewayAndBatchTest {
     }
 
     @Test
+    @DisplayName("Search embeds the question in the retrieval query format of the model")
+    void testSearchUsesQueryPrompt() {
+        float[] vector = new float[768];
+        when(embeddingService.embedText("task: question answering | query: deadline bàn giao")).thenReturn(vector);
+
+        assertThat(embeddingGateway.embedForSearch("deadline bàn giao")).isSameAs(vector);
+    }
+
+    @Test
     @DisplayName("Interactive search without quota left is a retryable 429, not a server error")
     void testInteractiveQuotaExceededIsTooManyRequests() {
         RagEmbeddingProperties quotaProps = new RagEmbeddingProperties(12, 2, 100, 10, 5, 3000L);

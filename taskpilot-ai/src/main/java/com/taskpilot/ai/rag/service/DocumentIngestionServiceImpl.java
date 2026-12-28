@@ -175,7 +175,9 @@ public class DocumentIngestionServiceImpl implements DocumentIngestionService {
                     break;
                 }
 
-                List<String> batchTexts = batch.stream().map(StagedChunk::content).toList();
+                List<String> batchTexts = batch.stream()
+                        .map(chunk -> EmbeddingPrompt.forDocument(document.getOriginalFilename(), chunk.content()))
+                        .toList();
 
                 // 3c. Embed batch outside DB transaction (P0 Requirement 1, 6, 8, 10)
                 List<float[]> batchEmbeddings = embeddingGateway.embedForIngestion(batchTexts);
