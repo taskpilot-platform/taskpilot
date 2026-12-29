@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Meta;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -39,6 +40,11 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshTokenEntity
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT r FROM RefreshTokenEntity r WHERE r.sessionId = :sessionId")
     Optional<RefreshTokenEntity> findBySessionIdForUpdate(@Param("sessionId") UUID sessionId);
+
+    @Meta(comment = "RefreshTokenRepository.findAllBySessionIdForShare")
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("SELECT r FROM RefreshTokenEntity r WHERE r.sessionId IN :sessionIds ORDER BY r.id")
+    List<RefreshTokenEntity> findAllBySessionIdForShare(@Param("sessionIds") Collection<UUID> sessionIds);
 
     void deleteByUser(UserEntity user);
 }

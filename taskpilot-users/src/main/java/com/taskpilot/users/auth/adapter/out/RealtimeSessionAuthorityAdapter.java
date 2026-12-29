@@ -17,7 +17,15 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 /**
  * Authoritative users-owned realtime session and account evaluator.
@@ -73,8 +81,17 @@ public class RealtimeSessionAuthorityAdapter implements RealtimeSessionAuthority
 
     @Override
     @Transactional
-    public RealtimeAccessDecision evaluateSessionForUpdate(RealtimeAccessContext context) {
-        return evaluateInternal(context, true);
+    public Map<RealtimeAccessContext, RealtimeAccessDecision> evaluateSessionsForShare(
+            Collection<RealtimeAccessContext> contexts) {
+        List<RealtimeAccessContext> complete = contexts.stream().filter(RealtimeSessionAuthorityAdapter::isComplete).toList();
+        Set<String> revokedTokens = tokenBlocklistPort == null ? Set.of()
+                : tokenBlocklistPort.findRevokedTokens(complete.stream().map(RealtimeAccessContext::tokenId).toList());
+        Map<Long, AccountAuthStateDto> accounts = accountAuthStatePort.findAccountsForShare(
+                complete.stream().map(RealtimeAccessContext::userId).distinct().sorted().toList());
+        Map<UUID, SessionAuthStateDto> sessions = sessionAuthStatePort.findSessionsForShare(
+                complete.stream().map(RealtimeAccessContext::sessionId).distinct().toList());
+        return contexts.stream().distinct().collect(Collectors.toMap(Function.identity(),
+                context -> decide(context, revokedTokens::contains, accounts::get, sessions::get)));
     }
 
     @Override
@@ -94,13 +111,31 @@ public class RealtimeSessionAuthorityAdapter implements RealtimeSessionAuthority
                 .orElse(false);
     }
 
+    private static boolean isComplete(RealtimeAccessContext context) {
+        return context != null
+                && context.userId() > 0
+                && context.sessionId() != null
+                && context.tokenId() != null
+                && !context.tokenId().isBlank()
+                && context.expiresAt() != null;
+    }
+
     private RealtimeAccessDecision evaluateInternal(RealtimeAccessContext context, boolean lockRows) {
-        if (context == null
-                || context.userId() <= 0
-                || context.sessionId() == null
-                || context.tokenId() == null
-                || context.tokenId().isBlank()
-                || context.expiresAt() == null) {
+        return decide(context,
+                tokenId -> tokenBlocklistPort != null && tokenBlocklistPort.isTokenRevoked(tokenId),
+                userId -> (lockRows ? accountAuthStatePort.findByIdForUpdate(userId) : accountAuthStatePort.findById(userId))
+                        .orElse(null),
+                sessionId -> (lockRows ? sessionAuthStatePort.findByIdForUpdate(sessionId) : sessionAuthStatePort.findById(sessionId))
+                        .orElse(null));
+    }
+
+    private RealtimeAccessDecision decide(
+            RealtimeAccessContext context,
+            Predicate<String> isTokenRevoked,
+            Function<Long, AccountAuthStateDto> accountById,
+            Function<UUID, SessionAuthStateDto> sessionById
+    ) {
+        if (!isComplete(context)) {
             return RealtimeAccessDecision.deny(
                     RealtimeAccessDenyReason.UNAUTHENTICATED,
                     "Missing realtime session context"
@@ -115,17 +150,14 @@ public class RealtimeSessionAuthorityAdapter implements RealtimeSessionAuthority
             );
         }
 
-        if (tokenBlocklistPort != null && tokenBlocklistPort.isTokenRevoked(context.tokenId())) {
+        if (isTokenRevoked.test(context.tokenId())) {
             return RealtimeAccessDecision.deny(
                     RealtimeAccessDenyReason.SESSION_REVOKED,
                     "Access token revoked"
             );
         }
 
-        AccountAuthStateDto account = (lockRows
-                ? accountAuthStatePort.findByIdForUpdate(context.userId())
-                : accountAuthStatePort.findById(context.userId()))
-                .orElse(null);
+        AccountAuthStateDto account = accountById.apply(context.userId());
         if (account == null) {
             return RealtimeAccessDecision.deny(
                     RealtimeAccessDenyReason.ACCOUNT_INACTIVE,
@@ -148,10 +180,7 @@ public class RealtimeSessionAuthorityAdapter implements RealtimeSessionAuthority
             );
         }
 
-        SessionAuthStateDto session = (lockRows
-                ? sessionAuthStatePort.findByIdForUpdate(context.sessionId())
-                : sessionAuthStatePort.findById(context.sessionId()))
-                .orElse(null);
+        SessionAuthStateDto session = sessionById.apply(context.sessionId());
         if (session == null
                 || session.revoked()
                 || session.userId() != context.userId()

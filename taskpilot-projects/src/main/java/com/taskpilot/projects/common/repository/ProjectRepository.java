@@ -23,6 +23,11 @@ public interface ProjectRepository extends JpaRepository<ProjectEntity, Long> {
     @Query("SELECT p FROM ProjectEntity p WHERE p.id = :id")
     Optional<ProjectEntity> findByIdForUpdate(@Param("id") Long id);
 
+    @Meta(comment = "ProjectRepository.findByIdForShare")
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("SELECT p FROM ProjectEntity p WHERE p.id = :id")
+    Optional<ProjectEntity> findByIdForShare(@Param("id") Long id);
+
     List<ProjectEntity> findByNeedsManagerAttentionTrueOrderByManagementAttentionSinceAsc();
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)

@@ -18,7 +18,6 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,7 +37,7 @@ public class ProjectChatService {
     private final ProjectFileRepository projectFileRepository;
     private final ProjectSecurityService projectSecurityService;
     private final UserProfilePort userProfilePort;
-    private final SimpMessagingTemplate messagingTemplate;
+    private final ProjectChatBroadcaster broadcaster;
 
     @Transactional
     public ChatMessageResponse sendMessage(Long projectId, CurrentActor actor, SendChatMessageRequest request) {
@@ -76,12 +75,10 @@ public class ProjectChatService {
                 saved, senderName, actor.currentEmail(), senderAvatarUrl, attachedFileName);
 
         // Broadcast to WebSocket subscribers only after business commit
-        String destination = "/topic/projects/" + projectId + "/chat";
-        Long savedId = saved.getId();
         RealtimeAfterCommitDispatcher.runAfterCommit(() -> {
             try {
-                messagingTemplate.convertAndSend(destination, response);
-                log.debug("Broadcasted chat message {} to {}", savedId, destination);
+                broadcaster.broadcast(projectId, response);
+                log.debug("Broadcasted chat message {} to project {}", response.id(), projectId);
             } catch (Exception e) {
                 log.warn("Failed to broadcast chat message over WebSocket: {}", e.getMessage());
             }

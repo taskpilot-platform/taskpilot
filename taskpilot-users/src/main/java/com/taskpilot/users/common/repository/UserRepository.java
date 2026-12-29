@@ -10,6 +10,8 @@ import org.springframework.data.jpa.repository.Meta;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 public interface UserRepository extends JpaRepository<UserEntity, Long> {
@@ -23,6 +25,11 @@ public interface UserRepository extends JpaRepository<UserEntity, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT u FROM UserEntity u WHERE u.id = :id")
     Optional<UserEntity> findByIdForUpdate(@Param("id") Long id);
+
+    @Meta(comment = "UserRepository.findAllByIdForShare")
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("SELECT u FROM UserEntity u WHERE u.id IN :ids ORDER BY u.id")
+    List<UserEntity> findAllByIdForShare(@Param("ids") Collection<Long> ids);
 
     @Meta(comment = "UserRepository.findByKeyword")
     @Query("SELECT u FROM UserEntity u WHERE " +

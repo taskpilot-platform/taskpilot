@@ -66,6 +66,10 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -75,6 +79,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -821,6 +826,85 @@ class P4RealtimeRevocationIntegrationTest {
                 assertThat(commentSseMemberCtx1.closed().await(5, TimeUnit.SECONDS)).isTrue();
             }
         }
+    }
+
+    @Test
+    void chatDeliveryDoesNotQueueBehindAnotherDeliveryInTheSameProject() throws Exception {
+        UserSessionFixture manager = createUserAndLogin(UserRole.USER);
+        UserSessionFixture member = createUserAndLogin(UserRole.USER);
+        long projectId = createProject(manager.jwt());
+        addMember(projectId, member.userId(), MemberRole.MEMBER);
+
+        try (var managerClient = connectStomp(wsUrl, manager.jwt());
+             var memberClient = connectStomp(wsUrl, member.jwt());
+             Connection otherDelivery = openTransaction()) {
+            managerClient.subscribeChat(projectId);
+            memberClient.subscribeChat(projectId);
+            Thread.sleep(250);
+
+            execute(otherDelivery, "SELECT id FROM projects WHERE id = ? FOR SHARE", projectId);
+            CompletableFuture<Integer> post = postChatAsync(projectId, "not-queued", manager.jwt());
+
+            assertThat(managerClient.sharedMessages().poll(5, TimeUnit.SECONDS)).contains("not-queued");
+            assertThat(memberClient.sharedMessages().poll(5, TimeUnit.SECONDS)).contains("not-queued");
+            assertThat(post.get(5, TimeUnit.SECONDS)).isEqualTo(200);
+        }
+    }
+
+    @Test
+    void chatDeliveryWaitsForARevocationInProgressAndThenSkipsTheRemovedMember() throws Exception {
+        UserSessionFixture manager = createUserAndLogin(UserRole.USER);
+        UserSessionFixture member = createUserAndLogin(UserRole.USER);
+        long projectId = createProject(manager.jwt());
+        addMember(projectId, member.userId(), MemberRole.MEMBER);
+
+        try (var managerClient = connectStomp(wsUrl, manager.jwt());
+             var memberClient = connectStomp(wsUrl, member.jwt());
+             Connection removal = openTransaction()) {
+            managerClient.subscribeChat(projectId);
+            memberClient.subscribeChat(projectId);
+            Thread.sleep(250);
+
+            // The lock that ProjectServiceImpl.removeMember takes; the application does not see an event here.
+            execute(removal, "SELECT id FROM projects WHERE id = ? FOR NO KEY UPDATE", projectId);
+            execute(removal, "DELETE FROM project_members WHERE project_id = ? AND user_id = ?", projectId, member.userId());
+            CompletableFuture<Integer> post = postChatAsync(projectId, "after-removal", manager.jwt());
+            assertThat(managerClient.sharedMessages().poll(700, TimeUnit.MILLISECONDS)).isNull();
+            assertThat(memberClient.sharedMessages().poll()).isNull();
+
+            removal.commit();
+            assertThat(managerClient.sharedMessages().poll(5, TimeUnit.SECONDS)).contains("after-removal");
+            assertThat(memberClient.sharedDisconnect().await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(memberClient.sharedMessages().poll()).isNull();
+            assertThat(post.get(5, TimeUnit.SECONDS)).isEqualTo(200);
+        }
+    }
+
+    private static Connection openTransaction() throws SQLException {
+        Connection connection = DriverManager.getConnection(
+                postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+        connection.setAutoCommit(false);
+        return connection;
+    }
+
+    private static void execute(Connection connection, String sql, long... parameters) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            for (int i = 0; i < parameters.length; i++) {
+                statement.setLong(i + 1, parameters[i]);
+            }
+            statement.execute();
+        }
+    }
+
+    private static CompletableFuture<Integer> postChatAsync(long projectId, String content, String jwt) {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                return postJson(baseUrl, "/api/v1/projects/" + projectId + "/chat/messages",
+                        Map.of("content", content, "messageType", "TEXT"), jwt).statusCode();
+            } catch (Exception e) {
+                throw new CompletionException(e);
+            }
+        });
     }
 
     private static List<SseEventRecord> drainPrivatePayloads(BlockingQueue<SseEventRecord> queue) {

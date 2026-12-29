@@ -3,6 +3,8 @@ package com.taskpilot.contracts.user.port.out;
 import com.taskpilot.contracts.user.dto.SessionAuthStateDto;
 import com.taskpilot.contracts.user.dto.SessionWithAccountDto;
 
+import java.util.Collection;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -18,6 +20,9 @@ public interface SessionAuthStatePort {
      * pays for this read, so it must stay a single query.
      */
     Optional<SessionWithAccountDto> findWithAccount(UUID sessionId);
+
+    /** Loads several sessions in one query, with shared row locks inside the active transaction. */
+    Map<UUID, SessionAuthStateDto> findSessionsForShare(Collection<UUID> sessionIds);
 
     default Optional<SessionAuthStateDto> findByIdForUpdate(UUID sessionId) {
         return findById(sessionId);

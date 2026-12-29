@@ -8,7 +8,6 @@ import com.taskpilot.contracts.user.dto.AccountAuthStateDto;
 import com.taskpilot.contracts.user.dto.RealtimeAccessContext;
 import com.taskpilot.contracts.user.port.out.AccountAuthStatePort;
 import com.taskpilot.contracts.user.port.out.RealtimeSessionAuthorityPort;
-import com.taskpilot.projects.common.entity.ProjectEntity;
 import com.taskpilot.projects.common.entity.TaskEntity;
 import com.taskpilot.projects.common.repository.ProjectMemberRepository;
 import com.taskpilot.projects.common.repository.ProjectRepository;
@@ -18,8 +17,14 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * Projects-owned realtime and notification delivery guard.
@@ -61,27 +66,44 @@ public class ProjectRealtimeAccessAdapter implements RealtimeAccessPort, Project
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RealtimeAccessDecision evaluateProjectAccess(long projectId, RealtimeAccessContext context) {
-        if (projectId <= 0) {
-            return RealtimeAccessDecision.deny(RealtimeAccessDenyReason.PROJECT_ACCESS_REVOKED, "Invalid project");
-        }
         if (context == null || context.userId() <= 0) {
             return RealtimeAccessDecision.deny(RealtimeAccessDenyReason.UNAUTHENTICATED, "Missing realtime session context");
         }
+        return evaluateProjectAccess(projectId, List.of(context)).get(context);
+    }
+
+    /**
+     * Canonical lock order: project -> users -> sessions. The locks are shared, so a delivery waits for a revocation
+     * in progress but not for other deliveries.
+     */
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public Map<RealtimeAccessContext, RealtimeAccessDecision> evaluateProjectAccess(
+            long projectId, Collection<RealtimeAccessContext> contexts) {
+        if (contexts.isEmpty()) {
+            return Map.of();
+        }
         if (realtimeSessionAuthorityPort == null) {
-            return RealtimeAccessDecision.deny(RealtimeAccessDenyReason.SESSION_REVOKED, "Session authority unavailable");
+            return denyAll(contexts, RealtimeAccessDenyReason.SESSION_REVOKED, "Session authority unavailable");
         }
-
-        // Canonical lock order: project -> user -> session.
-        Optional<ProjectEntity> projectOpt = projectRepository.findByIdForUpdate(projectId);
-        if (projectOpt.isEmpty()) {
-            return RealtimeAccessDecision.deny(RealtimeAccessDenyReason.PROJECT_ACCESS_REVOKED, "Project not found");
+        if (projectId <= 0 || projectRepository.findByIdForShare(projectId).isEmpty()) {
+            return denyAll(contexts, RealtimeAccessDenyReason.PROJECT_ACCESS_REVOKED, "Project not found");
         }
+        Set<Long> memberIds = projectMemberRepository.findMemberIdsAmong(
+                projectId, contexts.stream().map(RealtimeAccessContext::userId).distinct().toList());
+        Map<Boolean, List<RealtimeAccessContext>> byMembership = contexts.stream()
+                .collect(Collectors.partitioningBy(context -> memberIds.contains(context.userId())));
+        Map<RealtimeAccessContext, RealtimeAccessDecision> decisions = new HashMap<>(
+                realtimeSessionAuthorityPort.evaluateSessionsForShare(byMembership.get(true)));
+        decisions.putAll(denyAll(
+                byMembership.get(false), RealtimeAccessDenyReason.PROJECT_ACCESS_REVOKED, "Not a project member"));
+        return decisions;
+    }
 
-        if (!projectMemberRepository.existsByProjectIdAndUserId(projectId, context.userId())) {
-            return RealtimeAccessDecision.deny(RealtimeAccessDenyReason.PROJECT_ACCESS_REVOKED, "Not a project member");
-        }
-
-        return realtimeSessionAuthorityPort.evaluateSessionForUpdate(context);
+    private static Map<RealtimeAccessContext, RealtimeAccessDecision> denyAll(
+            Collection<RealtimeAccessContext> contexts, RealtimeAccessDenyReason reason, String detail) {
+        RealtimeAccessDecision denied = RealtimeAccessDecision.deny(reason, detail);
+        return contexts.stream().distinct().collect(Collectors.toMap(Function.identity(), context -> denied));
     }
 
     @Override

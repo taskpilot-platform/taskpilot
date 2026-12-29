@@ -18,6 +18,7 @@ import org.springframework.web.socket.messaging.SessionDisconnectEvent;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -192,6 +193,19 @@ public class RealtimeSubscriptionRegistry {
             return null;
         }
         return new RegisteredSubscription(simpSessionId, subscriptionId, boundProjectId, session.context());
+    }
+
+    /** The contexts of all sessions that listen to the project chat. Sessions of the same login share one context. */
+    public Set<RealtimeAccessContext> contextsSubscribedTo(long projectId) {
+        Set<RealtimeAccessContext> contexts = new HashSet<>();
+        for (RegisteredStompSession session : sessionsBySimpId.values()) {
+            synchronized (session.subscriptions()) {
+                if (session.subscriptions().containsValue(projectId)) {
+                    contexts.add(session.context());
+                }
+            }
+        }
+        return contexts;
     }
 
     public void closeAndRemove(String simpSessionId, RealtimeAccessDenyReason reason) {

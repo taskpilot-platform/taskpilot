@@ -10,9 +10,14 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 /**
  * Revoked JWT {@code jti} blocklist backed by Redis or bounded in-memory storage.
@@ -97,6 +102,22 @@ public class JwtTokenBlocklistService {
          return false;
       }
       return true;
+   }
+
+   /** Returns the revoked ones among the given tokens. With Redis this is one request for all of them. */
+   public Set<String> findRevoked(Collection<String> tokenIds) {
+      List<String> known = tokenIds.stream().filter(id -> id != null && !id.isBlank()).distinct().toList();
+      StringRedisTemplate redisTemplate = isRedisProviderEnabled() ? redisTemplateProvider.getIfAvailable() : null;
+      if (redisTemplate == null || known.isEmpty()) {
+         return known.stream().filter(this::isRevoked).collect(Collectors.toSet());
+      }
+      List<String> marks = redisTemplate.opsForValue()
+            .multiGet(known.stream().map(id -> REDIS_KEY_PREFIX + sha256(id.trim())).toList());
+      if (marks == null || marks.size() != known.size()) {
+         throw new IllegalStateException("JWT blocklist did not answer for every token");
+      }
+      return IntStream.range(0, known.size()).filter(i -> marks.get(i) != null).mapToObj(known::get)
+            .collect(Collectors.toSet());
    }
 
    private void evictExpired(Instant now) {

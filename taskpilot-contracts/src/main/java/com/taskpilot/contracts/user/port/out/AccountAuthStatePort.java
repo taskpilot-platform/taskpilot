@@ -31,6 +31,11 @@ public interface AccountAuthStatePort {
         return result;
     }
 
+    /** Like {@link #findByIds}, with shared row locks in ascending userId order inside the active transaction. */
+    default Map<Long, AccountAuthStateDto> findAccountsForShare(Collection<Long> userIds) {
+        return findByIds(userIds);
+    }
+
     /**
      * Acquires pessimistic write locks on the requested user rows in deterministic ascending userId order
      * and returns their authoritative security state within the active transaction.
