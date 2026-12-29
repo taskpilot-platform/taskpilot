@@ -6,14 +6,17 @@ import com.taskpilot.ai.entity.ChatMessageEntity.SenderType;
 import com.taskpilot.ai.entity.ChatSessionEntity;
 import com.taskpilot.ai.repository.ChatMessageRepository;
 import com.taskpilot.ai.repository.ChatSessionRepository;
+import com.taskpilot.ai.routing.ModelCandidate;
 import com.taskpilot.ai.service.AiLogService;
 import com.taskpilot.ai.service.ChatStreamStatusService;
 import com.taskpilot.ai.service.SessionChatMemoryService;
-import com.taskpilot.ai.streaming.engine.DirectOpenAiModelClient;
+import com.taskpilot.ai.service.SmartRoutingService;
 import com.taskpilot.infrastructure.observability.TaskPilotMetrics;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -23,8 +26,14 @@ import org.springframework.stereotype.Component;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Handles background post-processing tasks: AI session titling and asynchronous database auditing.
@@ -34,14 +43,20 @@ import java.util.concurrent.Executors;
 @RequiredArgsConstructor
 public class SessionPostProcessor {
 
+    private static final int TITLE_MAX_MODEL_ATTEMPTS = 3;
+    private static final long TITLE_ATTEMPT_TIMEOUT_SECONDS = 20;
+    private static final int TITLE_MAX_OUTPUT_TOKENS = 1000;
+    private static final int TITLE_ANSWER_EXCERPT_CHARS = 2000;
+
     private final ChatSessionRepository sessionRepository;
     private final ChatMessageRepository messageRepository;
     private final AiLogService aiLogService;
     private final SessionChatMemoryService sessionChatMemoryService;
     private final ChatStreamStatusService chatStreamStatusService;
-    private final DirectOpenAiModelClient directModelClient;
+    private final SmartRoutingService routingService;
     private TaskPilotMetrics metrics = TaskPilotMetrics.noop();
 
+    private final Set<Long> titlesInProgress = ConcurrentHashMap.newKeySet();
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
     @Autowired(required = false)
@@ -54,11 +69,15 @@ public class SessionPostProcessor {
         executor.shutdown();
     }
 
-    public void generateSessionTitleViaGemmaAsync(ChatSessionEntity session, String userInput, String toolResults) {
+    public void generateSessionTitleAsync(ChatSessionEntity session, String userInput, String toolResults) {
         if (session == null || userInput == null || userInput.isBlank()) {
             return;
         }
         executor.submit(() -> {
+            // The engine and the save step both ask for a title at the end of the first turn.
+            if (!titlesInProgress.add(session.getId())) {
+                return;
+            }
             try {
                 ChatSessionEntity currentSession = sessionRepository.findById(session.getId()).orElse(session);
                 if (currentSession.getTitle() != null && !currentSession.getTitle().isBlank()) {
@@ -67,24 +86,21 @@ public class SessionPostProcessor {
 
                 String titlePrompt = "Hãy đặt một tiêu đề ngắn gọn, tự nhiên cho đoạn hội thoại này bằng tiếng Việt dựa trên câu hỏi của người dùng và kết quả thực thi này. Chỉ trả về duy nhất chuỗi tên hội thoại, không giải thích hay dẫn dắt gì thêm.\n"
                         + "User prompt: " + userInput + "\n"
-                        + "System Context: " + toolResults;
+                        + "System Context: " + excerpt(toolResults);
 
                 ChatRequest request = ChatRequest.builder()
                         .messages(List.of(UserMessage.from(titlePrompt)))
+                        .maxOutputTokens(TITLE_MAX_OUTPUT_TOKENS)
                         .build();
 
-                log.info("[AutoTitle] Calling gemma-4-31b-it asynchronously to generate title for session {}...", session.getId());
-                ChatResponse response = directModelClient.callGemmaDirectly(request, "gemma-4-31b-it", 1, false);
-
-                String rawText = (response != null && response.aiMessage() != null) ? response.aiMessage().text() : null;
-                String sanitizedTitle = sanitizeGeneratedTitle(rawText, userInput);
+                String sanitizedTitle = sanitizeGeneratedTitle(askVerifiedTextChain(request, session.getId()), userInput);
 
                 currentSession.setTitle(sanitizedTitle);
                 sessionRepository.save(currentSession);
                 session.setTitle(sanitizedTitle);
                 log.info("[AutoTitle] Successfully set session {} title to: '{}'", session.getId(), sanitizedTitle);
             } catch (Exception e) {
-                log.warn("[AutoTitle] Failed to generate session title via Gemma: {}", e.getMessage());
+                log.warn("[AutoTitle] Failed to generate session title: {}", e.getMessage());
                 try {
                     ChatSessionEntity currentSession = sessionRepository.findById(session.getId()).orElse(session);
                     if (currentSession.getTitle() == null || currentSession.getTitle().isBlank()) {
@@ -95,8 +111,65 @@ public class SessionPostProcessor {
                         log.info("[AutoTitle] Fallback set session {} title to: '{}'", session.getId(), fallback);
                     }
                 } catch (Exception ignored) {}
+            } finally {
+                titlesInProgress.remove(session.getId());
             }
         });
+    }
+
+    private static String excerpt(String answer) {
+        return answer == null || answer.length() <= TITLE_ANSWER_EXCERPT_CHARS
+                ? answer
+                : answer.substring(0, TITLE_ANSWER_EXCERPT_CHARS);
+    }
+
+    /** Same verified, admin-ordered text models as Copilot answers; null lets the caller use the question itself. */
+    private String askVerifiedTextChain(ChatRequest request, Long sessionId) throws InterruptedException {
+        List<ModelCandidate> chain = routingService.candidateChain(false);
+        int attempts = Math.min(TITLE_MAX_MODEL_ATTEMPTS, routingService.maxModelAttempts(chain));
+        for (ModelCandidate candidate : chain.subList(0, attempts)) {
+            StreamingChatModel model = routingService.resolveCandidateModel(candidate, "text");
+            if (model == null) {
+                continue;
+            }
+            try {
+                log.info("[AutoTitle] Generating title for session {} with {}", sessionId, candidate.label());
+                String text = awaitAnswer(model, request);
+                if (text != null && !text.isBlank()) {
+                    return text;
+                }
+                log.warn("[AutoTitle] {} returned an empty title for session {}", candidate.label(), sessionId);
+            } catch (ExecutionException | TimeoutException e) {
+                log.warn("[AutoTitle] {} failed for session {}: {}", candidate.label(), sessionId, e.toString());
+            }
+        }
+        return null;
+    }
+
+    private static String awaitAnswer(StreamingChatModel model, ChatRequest request)
+            throws InterruptedException, ExecutionException, TimeoutException {
+        CompletableFuture<String> answer = new CompletableFuture<>();
+        try {
+            model.chat(request, new StreamingChatResponseHandler() {
+                @Override
+                public void onPartialResponse(String partialResponse) {
+                    // The complete response already carries the whole title.
+                }
+
+                @Override
+                public void onCompleteResponse(ChatResponse response) {
+                    answer.complete(response == null || response.aiMessage() == null ? null : response.aiMessage().text());
+                }
+
+                @Override
+                public void onError(Throwable error) {
+                    answer.completeExceptionally(error);
+                }
+            });
+        } catch (RuntimeException e) {
+            answer.completeExceptionally(e);
+        }
+        return answer.get(TITLE_ATTEMPT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
     }
 
     private String sanitizeGeneratedTitle(String rawTitle, String userInput) {
@@ -189,7 +262,7 @@ public class SessionPostProcessor {
 
                 session.setUpdatedAt(Instant.now());
                 if (session.getTitle() == null || session.getTitle().isBlank()) {
-                    generateSessionTitleViaGemmaAsync(session, userInput, responseText);
+                    generateSessionTitleAsync(session, userInput, responseText);
                 } else {
                     sessionRepository.save(session);
                 }
