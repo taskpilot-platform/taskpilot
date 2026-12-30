@@ -191,6 +191,7 @@ public class CopilotTurnState {
             }
         }
 
+        /** Same tool on the same task counts as the same proposal, except for tools that add something new each time. */
         private String targetKey(ToolExecutionRequest request, Map<String, Object> confirmation) {
             String toolName = request.name() == null ? "" : request.name().trim();
             String taskId = extractArgField(request.arguments(), "taskId");
@@ -201,11 +202,10 @@ public class CopilotTurnState {
                 if (projectId == null) projectId = extractNestedField(confirmation, "arguments", "projectId");
                 if (projectId == null) projectId = extractNestedField(confirmation, "preview", "projectId");
             }
-            if (taskId == null && projectId == null) {
+            if (taskId == null || toolName.startsWith("create")) {
                 return null;
             }
-            StringBuilder sb = new StringBuilder(toolName);
-            if (taskId != null) sb.append("|task:").append(taskId);
+            StringBuilder sb = new StringBuilder(toolName).append("|task:").append(taskId);
             if (projectId != null) sb.append("|project:").append(projectId);
             return sb.toString();
         }

@@ -304,7 +304,7 @@ public class StreamingChatEngine {
             int toolRound,
             boolean requiresAHP,
             boolean requiresTools,
-            String lastToolName,
+            String lastToolCalls,
             int consecutiveToolExecutions,
             List<Map<String, Object>> toolCallSummaries,
             LinkedHashSet<String> toolNames,
@@ -333,7 +333,7 @@ public class StreamingChatEngine {
         tracker.activate(initialCandidate);
         turn.activeModelName.set(initialCandidate.model());
         scheduleTurnDeadline(turn);
-        streamRoundInternal(turn, toolRound, model, initialCandidate, lastToolName, consecutiveToolExecutions,
+        streamRoundInternal(turn, toolRound, model, initialCandidate, lastToolCalls, consecutiveToolExecutions,
                 retryCount, modelKeyAttempts, TurnAttemptTracker.CallKind.NORMAL_ROUND);
     }
 
@@ -342,7 +342,7 @@ public class StreamingChatEngine {
             int toolRound,
             StreamingChatModel model,
             ModelCandidate candidate,
-            String lastToolName,
+            String lastToolCalls,
             int consecutiveToolExecutions,
             int retryCount,
             int modelKeyAttempts,
@@ -517,7 +517,7 @@ public class StreamingChatEngine {
                 log.warn("[SSE] {} for session {} using model {}", timeoutMsg, sessionId, modelName);
                 ModelFailureClassifier.Failure failure = ModelFailureClassifier.classify(
                         new RuntimeException(timeoutMsg), true, false, clock.instant());
-                failover(turn, toolRound, model, candidate, lastToolName, consecutiveToolExecutions,
+                failover(turn, toolRound, model, candidate, lastToolCalls, consecutiveToolExecutions,
                         retryCount, modelKeyAttempts, failure);
             }
         }, Math.max(1L, timeoutDelay), TimeUnit.SECONDS);
@@ -640,18 +640,18 @@ public class StreamingChatEngine {
 
                 if (aiMessage != null && aiMessage.hasToolExecutionRequests()) {
                     StreamingToolCoordinator.ToolLoopState nextToolState = toolCoordinator.advanceToolLoopState(
-                            lastToolName, consecutiveToolExecutions, aiMessage.toolExecutionRequests());
+                            lastToolCalls, consecutiveToolExecutions, aiMessage.toolExecutionRequests(), turn.ledger);
 
                     if (nextToolState.consecutiveCount() > MAX_CONSECUTIVE_SAME_TOOL_EXECUTIONS) {
-                        log.warn("[AiChat] Tool loop guard hit for session {}: tool={} repeated {} times",
-                                sessionId, nextToolState.toolName(), nextToolState.consecutiveCount());
+                        log.warn("[AiChat] Tool loop guard hit for session {}: the same {} call(s) repeated {} times",
+                                sessionId, aiMessage.toolExecutionRequests().size(), nextToolState.consecutiveCount());
                         timeoutFallbackHandler.forceTextOnlyResponse(
                                 emitter, emitterCompleted, session, sessionId, userId, userInput,
                                 history, systemPrompt, model, modelName, startTime,
                                 false, clientMessageId, fullResponse,
                                 clientDisconnected, generatingMarked, requiresAHP,
                                 toolCallSummaries, toolNames,
-                                "The same tool was requested too many times. Provide a final answer using the data already gathered, without calling more tools.",
+                                "The same tool call was requested too many times. Provide a final answer using the data already gathered, without calling more tools.",
                                 turn.tracker, candidate, turn.terminated, turn::cancelTurnDeadline);
                         return;
                     }
@@ -811,11 +811,11 @@ public class StreamingChatEngine {
                                     clientMessageId, fullResponse, clientDisconnected, generatingMarked,
                                     toolResultsText, timeoutScheduler,
                                     () -> streamRoundInternal(turn, toolRound + 1, model, candidate,
-                                            nextToolState.toolName(), nextToolState.consecutiveCount(),
+                                            nextToolState.calls(), nextToolState.consecutiveCount(),
                                             retryCount, modelKeyAttempts, TurnAttemptTracker.CallKind.NORMAL_ROUND));
                         } else {
                             streamRoundInternal(turn, toolRound + 1, model, candidate,
-                                    nextToolState.toolName(), nextToolState.consecutiveCount(),
+                                    nextToolState.calls(), nextToolState.consecutiveCount(),
                                     retryCount, modelKeyAttempts, TurnAttemptTracker.CallKind.NORMAL_ROUND);
                         }
                     }
@@ -918,7 +918,7 @@ public class StreamingChatEngine {
                 }
                 log.error("[SSE] Model {} failed for session {}: {}", modelName, sessionId, error != null ? error.getMessage() : "null");
                 ModelFailureClassifier.Failure failure = ModelFailureClassifier.classify(error, false, false, clock.instant());
-                failover(turn, toolRound, model, candidate, lastToolName, consecutiveToolExecutions,
+                failover(turn, toolRound, model, candidate, lastToolCalls, consecutiveToolExecutions,
                         retryCount, modelKeyAttempts, failure);
             }
         };
@@ -950,7 +950,7 @@ public class StreamingChatEngine {
             int toolRound,
             StreamingChatModel currentModel,
             ModelCandidate currentCandidate,
-            String lastToolName,
+            String lastToolCalls,
             int consecutiveToolExecutions,
             int retryCount,
             int keyAttempt,
@@ -976,7 +976,7 @@ public class StreamingChatEngine {
                 String nextName = routingService.getModelName(legacyNext);
                 String nextProvider = routingService.getModelProvider(legacyNext);
                 ModelCandidate nextCandidate = new ModelCandidate(nextProvider, nextName, turn.requiresTools, ModelCandidate.Source.DEFAULT_CHAIN);
-                switchToCandidate(turn, toolRound, legacyNext, nextCandidate, lastToolName, consecutiveToolExecutions, retryCount);
+                switchToCandidate(turn, toolRound, legacyNext, nextCandidate, lastToolCalls, consecutiveToolExecutions, retryCount);
                 return;
             }
         }
@@ -994,7 +994,7 @@ public class StreamingChatEngine {
             sseTransport.safeSend(turn.emitter, "model", keyLabel, null);
             sseTransport.safeSend(turn.emitter, "phase", Phase.THINKING.name(), null);
             streamRoundInternal(turn, toolRound, currentModel, currentCandidate,
-                    lastToolName, consecutiveToolExecutions, retryCount, nextKeyAttempt,
+                    lastToolCalls, consecutiveToolExecutions, retryCount, nextKeyAttempt,
                     TurnAttemptTracker.CallKind.KEY_ROTATION);
             return;
         }
@@ -1009,10 +1009,10 @@ public class StreamingChatEngine {
                 ModelFailureClassifier.Failure missingModelFailure = new ModelFailureClassifier.Failure(
                         ModelFailureClassifier.Kind.NON_RETRYABLE, java.util.Optional.empty(),
                         ModelFailureClassifier.QuotaScope.MODEL, "Resolved model instance is null");
-                failover(turn, toolRound, null, nextCandidate, lastToolName, consecutiveToolExecutions, retryCount, 1, missingModelFailure);
+                failover(turn, toolRound, null, nextCandidate, lastToolCalls, consecutiveToolExecutions, retryCount, 1, missingModelFailure);
                 return;
             }
-            switchToCandidate(turn, toolRound, nextModel, nextCandidate, lastToolName, consecutiveToolExecutions, retryCount);
+            switchToCandidate(turn, toolRound, nextModel, nextCandidate, lastToolCalls, consecutiveToolExecutions, retryCount);
             return;
         }
 
@@ -1026,7 +1026,7 @@ public class StreamingChatEngine {
             int toolRound,
             StreamingChatModel nextModel,
             ModelCandidate nextCandidate,
-            String lastToolName,
+            String lastToolCalls,
             int consecutiveToolExecutions,
             int retryCount) {
         if (turn.isTerminated()) {
@@ -1054,7 +1054,7 @@ public class StreamingChatEngine {
         }
 
         streamRoundInternal(turn, toolRound, nextModel, nextCandidate,
-                lastToolName, consecutiveToolExecutions, retryCount, 1,
+                lastToolCalls, consecutiveToolExecutions, retryCount, 1,
                 TurnAttemptTracker.CallKind.FAILOVER);
     }
 

@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.StructuredTaskScope;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Collectors;
 
 /**
  * Coordinates multi-threaded parallel tool execution via Virtual Threads, loop detection, and result formatting.
@@ -36,7 +37,11 @@ public class StreamingToolCoordinator {
     public static final List<String> RECOMMENDATION_TOOLS =
             List.of("recommendAssignmentCandidates", "recommendTaskAssignmentCandidates");
 
-    public record ToolLoopState(String toolName, int consecutiveCount) {}
+    /** Calls executed in one step. The model is told which ones were left out and can call them in the next step. */
+    private static final int MAX_CALLS_PER_STEP = 10;
+
+    /** calls: everything the last step asked for, in a comparable form. */
+    public record ToolLoopState(String calls, int consecutiveCount) {}
 
     public static class ToolDeadlineExceededException extends RuntimeException {
         public ToolDeadlineExceededException(String message) {
@@ -53,21 +58,11 @@ public class StreamingToolCoordinator {
     private final ConfirmationBlockParser confirmationParser;
     private final ObjectMapper objectMapper;
 
-    public ToolLoopState advanceToolLoopState(String previousToolName, int previousCount, List<ToolExecutionRequest> requests) {
-        String currentToolName = previousToolName;
-        int currentCount = previousCount;
-
-        for (ToolExecutionRequest request : requests) {
-            String requestToolName = request.name();
-            if (requestToolName != null && requestToolName.equals(currentToolName)) {
-                currentCount++;
-            } else {
-                currentToolName = requestToolName;
-                currentCount = 1;
-            }
-        }
-
-        return new ToolLoopState(currentToolName, currentCount);
+    /** Counts the steps in a row that asked for exactly the same calls. Several calls in one step are not a loop. */
+    public ToolLoopState advanceToolLoopState(String previousCalls, int previousCount,
+            List<ToolExecutionRequest> requests, CopilotTurnState.TurnToolLedger ledger) {
+        String calls = requests.stream().map(ledger::exactKey).sorted().collect(Collectors.joining("\n"));
+        return new ToolLoopState(calls, calls.equals(previousCalls) ? previousCount + 1 : 1);
     }
 
     public List<ToolExecutionResultMessage> executeTools(
@@ -146,13 +141,17 @@ public class StreamingToolCoordinator {
                     .build());
         }
 
-        // Partition into reusable (cached after mid-turn model switch) vs fresh executions
+        // Partition into calls answered without running them (over the limit, or cached after a mid-turn
+        // model switch) vs fresh executions
         Map<Integer, String> reusedOutputs = new LinkedHashMap<>();
         List<Integer> toExecuteIndices = new ArrayList<>();
         for (int i = 0; i < normalizedRequests.size(); i++) {
             ToolExecutionRequest request = normalizedRequests.get(i);
             var reused = ledger != null ? ledger.reusable(request) : java.util.Optional.<String>empty();
-            if (reused.isPresent()) {
+            if (toExecuteIndices.size() >= MAX_CALLS_PER_STEP) {
+                reusedOutputs.put(i, "Not run: at most " + MAX_CALLS_PER_STEP + " calls are executed in one step. Call "
+                        + request.name() + " again with " + request.arguments());
+            } else if (reused.isPresent()) {
                 reusedOutputs.put(i, reused.get());
                 log.info("[CopilotChain] reuse tool={} key={}", request.name(), ledger.exactKey(request));
             } else {
@@ -168,7 +167,7 @@ public class StreamingToolCoordinator {
         record ToolExecutionResult(ToolExecutionRequest request, String output, Throwable error) {}
 
         Map<Integer, ToolExecutionResult> executedByIndex = new LinkedHashMap<>();
-        java.util.Set<Integer> publishedConfirmations = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        Map<Integer, Map<String, Object>> publishedConfirmations = new java.util.concurrent.ConcurrentSkipListMap<>();
         if (!toExecuteIndices.isEmpty()) {
             if (isTerminated.getAsBoolean()) {
                 throw new ToolDeadlineExceededException("Turn already terminated before launching tools");
@@ -205,7 +204,7 @@ public class StreamingToolCoordinator {
                                         if (ledger != null) {
                                             ledger.record(request, output, confirmation);
                                         }
-                                        publishedConfirmations.add(idx);
+                                        publishedConfirmations.put(idx, payload);
                                         sseTransport.safeSend(emitter, "tool", payload, MediaType.APPLICATION_JSON);
                                     }
                                 }
@@ -254,6 +253,12 @@ public class StreamingToolCoordinator {
             }
         }
 
+        // Proposals were published as they finished; the cards of the answer follow the order they were asked for
+        synchronized (toolCallSummaries) {
+            toolCallSummaries.removeAll(publishedConfirmations.values());
+            toolCallSummaries.addAll(publishedConfirmations.values());
+        }
+
         // 3. Process results sequentially in original request order
         List<ToolExecutionResultMessage> results = new ArrayList<>();
         for (int i = 0; i < normalizedRequests.size(); i++) {
@@ -267,7 +272,7 @@ public class StreamingToolCoordinator {
                 continue;
             }
             ToolExecutionResult execution = executedByIndex.get(i);
-            if (publishedConfirmations.contains(i)) {
+            if (publishedConfirmations.containsKey(i)) {
                 results.add(ToolExecutionResultMessage.from(request, execution.output()));
                 continue;
             }

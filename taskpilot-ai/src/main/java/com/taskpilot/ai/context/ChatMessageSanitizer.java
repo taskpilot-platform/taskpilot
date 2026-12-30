@@ -99,8 +99,8 @@ public class ChatMessageSanitizer {
             cleanedRawMessages.add(msg);
         }
 
-        // Keep the first SystemMessage (if any) and at most 8 most recent messages,
-        // while ensuring the current user request stays in context across deep tool rounds.
+        // Keep the first SystemMessage (if any) and at most 8 most recent messages, but never cut the current turn:
+        // the request and every tool result it produced stay in context.
         List<ChatMessage> filteredMessages = new ArrayList<>();
         if (!cleanedRawMessages.isEmpty() && cleanedRawMessages.get(0) instanceof SystemMessage) {
             filteredMessages.add(cleanedRawMessages.get(0));
@@ -108,8 +108,8 @@ public class ChatMessageSanitizer {
 
         int startIdx = Math.max(filteredMessages.isEmpty() ? 0 : 1, cleanedRawMessages.size() - 8);
         if (cleanedCurrentIdx >= 0 && cleanedCurrentIdx < startIdx) {
-            filteredMessages.add(cleanedRawMessages.get(cleanedCurrentIdx));
-            log.info("[Sanitizer] Kept current user request outside recent window.");
+            startIdx = cleanedCurrentIdx;
+            log.info("[Sanitizer] Kept the current turn outside recent window.");
         }
         for (int i = startIdx; i < cleanedRawMessages.size(); i++) {
             if (i == 0 && cleanedRawMessages.get(0) instanceof SystemMessage) {
