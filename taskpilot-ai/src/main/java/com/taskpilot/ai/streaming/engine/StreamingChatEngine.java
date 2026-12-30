@@ -394,7 +394,7 @@ public class StreamingChatEngine {
         if (!sanitizedHistory.isEmpty() && sanitizedHistory.get(0) instanceof SystemMessage sysMsg) {
             String text = sysMsg.text();
             String modified;
-            if (requiresTools) {
+            if (requiresTools && toolRound < MAX_TOOL_ROUNDS) {
                 modified = toolCallExpected ? promptBuilder.buildCompactSystemPrompt(text)
                         : promptBuilder.buildAssistSystemPrompt(text);
             } else {

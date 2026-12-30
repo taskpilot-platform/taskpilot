@@ -75,6 +75,8 @@ class CopilotBulkActionsTest {
                 .ask("Tạo 4 task trong dự án 2");
 
         assertThat(cards(rig)).containsExactly("Task 1", "Task 2", "Task 3", "Task 4");
+        assertThat(rig.offeredTools(4)).as("the last step only writes the answer").isEmpty();
+        assertThat(rig.systemPrompt(4)).contains("DO NOT call any tools").doesNotContain("YOU MUST NOT answer");
     }
 
     @Test

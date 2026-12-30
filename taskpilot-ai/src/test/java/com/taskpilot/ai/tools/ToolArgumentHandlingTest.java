@@ -94,6 +94,16 @@ class ToolArgumentHandlingTest {
                 .doesNotContain("confirmationRequired");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"DONE", "review"})
+    void aStatusOnlyReviewCanSetIsNotProposedAsAPlainChange(String status) {
+        String arguments = "{\"taskId\":65,\"status\":\"%s\",\"expectedTaskVersion\":1}";
+
+        assertThat(execute("updateTaskStatus", arguments.formatted(status)))
+                .contains("submitTaskWork").contains("reviewTaskSubmission").doesNotContain("confirmationRequired");
+        assertThat(execute("updateTaskStatus", arguments.formatted("IN_PROGRESS"))).contains("confirmationRequired");
+    }
+
     /** With the arguments the real tool puts into a proposal, among them a request ID of its own. */
     @Test
     void realProposalsForDifferentTasksKeepTheirOwnCards() {

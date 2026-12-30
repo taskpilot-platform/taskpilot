@@ -259,6 +259,11 @@ public class TaskAiTools {
             @P("The task version observed by caller (required)") Long expectedTaskVersion) {
         log.info("[AiTool] updateTaskStatus called for task {} (v={}) -> {}", taskId, expectedTaskVersion, status);
         requireExpectedTaskVersion(expectedTaskVersion);
+        if ("DONE".equalsIgnoreCase(status) || "REVIEW".equalsIgnoreCase(status)) {
+            // The task workflow always refuses this, so a confirmation card would only fail once it is confirmed
+            throw new BusinessException(409, "A task cannot be moved to " + status + " directly. Submit an IN_PROGRESS task "
+                    + "with submitTaskWork; a manager accepts a task in REVIEW with reviewTaskSubmission.");
+        }
         Long userId = ToolExecutionContext.requireUserId();
         Long sessionId = ToolExecutionContext.requireSessionId();
         UUID requestId = UUID.randomUUID();
