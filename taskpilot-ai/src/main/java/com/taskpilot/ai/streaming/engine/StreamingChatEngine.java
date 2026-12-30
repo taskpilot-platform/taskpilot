@@ -81,8 +81,6 @@ public class StreamingChatEngine {
 
     private static final int MAX_TOOL_ROUNDS = 4;
     private static final int MAX_CONSECUTIVE_SAME_TOOL_EXECUTIONS = 3;
-    private static final List<String> RECOMMENDATION_TOOLS =
-            List.of("recommendAssignmentCandidates", "recommendTaskAssignmentCandidates");
     private static final List<String> ASSIGNMENT_TOOLS =
             List.of("assignTaskToMemberByName", "assignTaskToMember", "recommendAndAssignTask");
     private static final int DEFAULT_CONTEXT_MAX_TOKENS = 32768;
@@ -417,7 +415,7 @@ public class StreamingChatEngine {
             List<String> dynamicToolNames = new ArrayList<>(toolCallingRegistryService.selectToolNames(userInput, maxTools, expanded));
 
             if (requiresAHP) {
-                addIfAbsent(dynamicToolNames, RECOMMENDATION_TOOLS);
+                addIfAbsent(dynamicToolNames, StreamingToolCoordinator.RECOMMENDATION_TOOLS);
             }
             if (routingService.continuesAssignment(userInput, history)) {
                 addIfAbsent(dynamicToolNames, ASSIGNMENT_TOOLS);
@@ -756,7 +754,7 @@ public class StreamingChatEngine {
 
                     // A failed call returns a plain message instead of JSON; the model may then correct it.
                     boolean recommended = toolResults.stream()
-                            .anyMatch(result -> RECOMMENDATION_TOOLS.contains(result.toolName())
+                            .anyMatch(result -> StreamingToolCoordinator.RECOMMENDATION_TOOLS.contains(result.toolName())
                                     && result.text() != null && result.text().matches("(?s)\\s*[{\\[].*"));
                     if (requiresAHP && recommended) {
                         log.info("[Gatekeeper] requiresAHP=true -> recommendation done, routing to forceTextOnlyResponse");

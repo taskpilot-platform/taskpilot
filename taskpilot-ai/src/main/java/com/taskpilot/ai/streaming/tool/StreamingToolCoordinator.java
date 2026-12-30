@@ -32,6 +32,10 @@ import java.util.function.BooleanSupplier;
 @RequiredArgsConstructor
 public class StreamingToolCoordinator {
 
+    /** Read-only tools that rank members for an assignment. */
+    public static final List<String> RECOMMENDATION_TOOLS =
+            List.of("recommendAssignmentCandidates", "recommendTaskAssignmentCandidates");
+
     public record ToolLoopState(String toolName, int consecutiveCount) {}
 
     public static class ToolDeadlineExceededException extends RuntimeException {
@@ -192,7 +196,7 @@ public class StreamingToolCoordinator {
                                         Map<String, Object> payload = new LinkedHashMap<>();
                                         payload.put("name", request.name());
                                         payload.put("arguments", request.arguments());
-                                        payload.put("result", truncate(output, 1500));
+                                        payload.put("result", shownResult(request.name(), output));
                                         payload.put("confirmation", confirmation);
                                         synchronized (toolNames) {
                                             toolNames.add(request.name());
@@ -278,7 +282,7 @@ public class StreamingToolCoordinator {
             Map<String, Object> eventPayload = new LinkedHashMap<>();
             eventPayload.put("name", request.name());
             eventPayload.put("arguments", request.arguments());
-            eventPayload.put("result", truncate(output, 1500));
+            eventPayload.put("result", shownResult(request.name(), output));
             Map<String, Object> parsedConfirmation = confirmationParser.parseConfirmationPayload(output).orElse(null);
             if (parsedConfirmation != null) {
                 eventPayload.put("confirmation", parsedConfirmation);
@@ -433,6 +437,11 @@ public class StreamingToolCoordinator {
                     .append("Result: ").append(res.text()).append("\n\n");
         }
         return sb.toString();
+    }
+
+    /** The chat window builds the recommendation card from the JSON, so that one has to arrive whole. */
+    private String shownResult(String toolName, String output) {
+        return RECOMMENDATION_TOOLS.contains(toolName) ? output : truncate(output, 1500);
     }
 
     private String truncate(String text, int maxLength) {
