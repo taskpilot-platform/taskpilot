@@ -78,7 +78,8 @@ public class ToolSelectionPolicy {
 
         // Forms sent by the app name the tool that handles them
         if (message != null) {
-            allTools.keySet().stream().filter(message::contains).forEach(selected::add);
+            allTools.keySet().stream().filter(message::contains)
+                    .limit(Math.max(0, maxTools - selected.size())).forEach(selected::add);
         }
 
         // 2. Knowledge / Document inquiry heuristic
