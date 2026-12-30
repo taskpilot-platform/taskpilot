@@ -55,6 +55,19 @@ class CopilotBulkActionsTest {
                 IntStream.rangeClosed(1, count).mapToObj(i -> "Task " + i).toList());
     }
 
+    /** With the prompt for commands Groq confirmed its own proposal and then answered "MISSING_TOOL". */
+    @Test
+    void onceSomethingIsProposedTheModelMayTellTheUserAboutIt() throws Exception {
+        CopilotEngineRig rig = new CopilotEngineRig(CopilotBulkActionsTest::propose)
+                .on(GROQ, calls(createTasks(1, 1)), text("Đã chuẩn bị, bạn bấm Xác nhận nhé."))
+                .ask("Tạo task trong dự án 2");
+
+        assertThat(rig.systemPrompt(0)).as("a command starts with a tool call").contains("YOU MUST NOT answer");
+        assertThat(rig.systemPrompt(1)).as("its result is explained in words").doesNotContain("YOU MUST NOT answer")
+                .contains("When no tool is needed, answer in text").contains("confirmationRequired");
+        assertThat(rig.offeredTools(1)).as("further steps stay possible").contains("createTask");
+    }
+
     @Test
     void callsBeyondTheLimitOfOneStepAreReportedAndCanFollow() throws Exception {
         CopilotEngineRig rig = new CopilotEngineRig(CopilotBulkActionsTest::propose)

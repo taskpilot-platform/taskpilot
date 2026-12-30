@@ -117,6 +117,7 @@ public class SystemPromptBuilder {
                   {"steps":[{"key":"m","entity":"members","filters":{"projectId":"all"},"ref":{},"aggregate":"","sort":"","limit":50}]},
                   {"steps":[{"key":"t","entity":"tasks","filters":{"projectId":"all","assigneeId":"me","dueToday":"true"},"ref":{},"aggregate":"","sort":"","limit":50}]}]
             - CUD (WRITE) SPECIFIC RULES:
+              * A write tool returns confirmationRequired=true instead of changing data, and the app shows a button for it. Tell the user to use the confirmation button. Never call confirmPendingAction yourself and never claim the change is done. Go on with the other steps of the request, if any.
               * When moving a task to TODO or IN_PROGRESS without an explicit position, you MUST call updateTaskStatus. A task never goes to DONE directly: submit an IN_PROGRESS task with submitTaskWork, and accept a task in REVIEW with reviewTaskSubmission (managers only). Only call moveTaskKanban if the user explicitly specifies a target position/order (e.g., 'vị trí số 2').
               * For entity updates where only some fields change, prefer the matching patch tool (e.g. patchProject, patchTask).
               * When assigning or delegating a task to a member (including yourself or 'me'), you MUST call assignTaskToMemberByName instead of patchTask. DO NOT use patchTask to update assigneeId.

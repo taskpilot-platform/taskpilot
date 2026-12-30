@@ -55,6 +55,7 @@ class SystemPromptBuilderTest {
                 promptBuilder.buildAssistSystemPrompt(master))) {
             // updateTaskStatus rejects DONE, so no prompt may recommend it for finished work
             assertTrue(prompt.contains("submit an IN_PROGRESS task with submitTaskWork"));
+            assertTrue(prompt.contains("Tell the user to use the confirmation button"));
             assertFalse(prompt.contains("TODO, IN_PROGRESS, DONE)"));
             assertTrue(prompt.contains("searchProjectKnowledge"));
             assertTrue(prompt.contains("queryProjects"));

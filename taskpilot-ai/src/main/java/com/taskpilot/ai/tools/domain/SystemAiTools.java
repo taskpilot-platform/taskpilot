@@ -52,7 +52,7 @@ public class SystemAiTools {
         this.smartQueryService = smartQueryService;
     }
 
-    @Tool("Confirm and execute a pending write action by its unique action ID.")
+    @Tool("Executes nothing: a pending action only runs when the user presses its confirmation button. Never call this for an action you have just proposed.")
     public Object confirmPendingAction(@P("Pending action ID returned by a confirmationRequired tool result") String actionId) {
         return "Confirmation requires the application's explicit action button; chat text cannot execute writes.";
     }

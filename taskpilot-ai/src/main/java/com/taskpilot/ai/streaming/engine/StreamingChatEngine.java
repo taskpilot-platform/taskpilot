@@ -396,7 +396,8 @@ public class StreamingChatEngine {
             String text = sysMsg.text();
             String modified;
             if (requiresTools && toolRound < MAX_TOOL_ROUNDS) {
-                modified = toolCallExpected ? promptBuilder.buildCompactSystemPrompt(text)
+                // Only the first step of a command has to be a tool call; what the tools return is told in words
+                modified = toolCallExpected && toolRound == 0 ? promptBuilder.buildCompactSystemPrompt(text)
                         : promptBuilder.buildAssistSystemPrompt(text);
             } else {
                 modified = """
