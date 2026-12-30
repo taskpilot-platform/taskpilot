@@ -342,10 +342,17 @@ public class SmartQueryService {
     private StepData resolveComments(Map<String, String> filters, Long userId) {
         Long taskId = id(filters, "taskId");
         boolean mentionedMe = flag(filters, "mentionedMe", false);
+        Long projectId = ALL_PROJECTS.equalsIgnoreCase(filters.get("projectId")) ? null : id(filters, "projectId");
+        if (taskId != null && projectId != null) {
+            TaskDetailDto task = taskCommandPort.getTaskDetails(taskId, userId);
+            if (task == null || !projectId.equals(task.projectId())) {
+                throw new IllegalArgumentException("Task " + taskId + " is not in project " + projectId
+                        + (task == null ? "." : " but in project " + task.projectId() + "."));
+            }
+        }
         if (taskId != null && !mentionedMe) {
             return StepData.of(taskCommentQueryPort.getTaskComments(taskId, userId));
         }
-        Long projectId = ALL_PROJECTS.equalsIgnoreCase(filters.get("projectId")) ? null : id(filters, "projectId");
         return StepData.newest(taskCommentQueryPort.getMyTaskComments(projectId, taskId, mentionedMe, MAX_ROWS, userId),
                 "comments");
     }

@@ -12,6 +12,7 @@ import com.taskpilot.contracts.aiquery.dto.MemberWorkloadDto;
 import com.taskpilot.contracts.aiquery.dto.ProjectMemberDto;
 import com.taskpilot.contracts.aiquery.dto.ProjectOverviewDto;
 import com.taskpilot.contracts.aiquery.dto.SprintSummaryDto;
+import com.taskpilot.contracts.aiquery.dto.TaskCommentSummaryDto;
 import com.taskpilot.contracts.aiquery.dto.TaskDetailDto;
 import com.taskpilot.contracts.aiquery.dto.TaskSummaryDto;
 import com.taskpilot.contracts.aiquery.port.out.MemberAnalyticsPort;
@@ -434,6 +435,17 @@ class SmartQueryScopeTest {
         verify(comments).getMyTaskComments(null, null, false, 50, USER);
         verify(comments, never()).getTaskComments(any(), any());
         verify(comments, never()).getMyTaskComments(any(), any(), anyBoolean(), anyInt(), org.mockito.ArgumentMatchers.isNull());
+    }
+
+    @Test
+    void commentsOfATaskInAnotherProjectAreNotShownForThisOne() throws Exception {
+        when(comments.getTaskComments(21L, USER)).thenReturn(List.of(
+                new TaskCommentSummaryDto(1L, 21L, null, 8L, "Minh", "xong", List.of(), false, null, null)));
+        String step = "[{\"steps\":[{\"key\":\"c\",\"entity\":\"comments\",\"filters\":{%s\"taskId\":\"21\"}}]}]";
+
+        assertThat(error(query(step.formatted("\"projectId\":\"1\",")), "c")).contains("21").contains("project 2");
+        assertThat(ids(query(step.formatted("\"projectId\":\"2\",")), "c")).containsExactly(1L);
+        assertThat(ids(query(step.formatted("")), "c")).containsExactly(1L);
     }
 
     // ---- what the model is told

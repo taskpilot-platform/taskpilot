@@ -116,8 +116,8 @@ public class TaskAiTools {
 
     @Tool("Search, query, and filter tasks in a project. All filters except projectId are optional (can be null/empty). Supports keyword search and sorting.")
     public Object queryTasks(
-            @P("The ID of the project") String projectId,
-            @P("Optional. Filter by assignee ID. Can be null/empty.") String assigneeId,
+            @P("The numeric ID of ONE project. For the tasks of every project use smartQuery with projectId \"all\".") String projectId,
+            @P("Optional. Numeric member ID, or \"me\" for the current user.") String assigneeId,
             @P("Optional. Filter by status (TODO, IN_PROGRESS, REVIEW, DONE). Can be null/empty.") String status,
             @P("Optional. Set to true to find overdue tasks (dueDate < now). Can be null/empty.") Boolean isOverdue,
             @P("Optional. Set to true to find tasks due today in the project timezone. Can be null/empty.") Boolean dueToday,
@@ -130,6 +130,16 @@ public class TaskAiTools {
                 projectId, status, assigneeId, searchTerm, sortBy, sortDirection);
         Long userId = ToolExecutionContext.requireUserId();
         Long resolvedProjectId = toLong(projectId);
+        if (resolvedProjectId == null) {
+            throw new IllegalArgumentException("projectId must be the numeric ID of one project, not '" + projectId + "'. Use "
+                    + "queryProjects to find it, or smartQuery with projectId \"all\" for the tasks of every project.");
+        }
+        String assignee = cleanString(assigneeId);
+        Long wantedAssigneeId = "me".equalsIgnoreCase(assignee) ? userId : toLong(assignee);
+        if (assignee != null && wantedAssigneeId == null) {
+            throw new IllegalArgumentException("assigneeId must be a numeric ID or \"me\", not '" + assignee
+                    + "'. Use queryProjectMembers to find the ID.");
+        }
 
         List<?> rawTasks;
         if (Boolean.TRUE.equals(unassignedOnly)) {
@@ -171,8 +181,7 @@ public class TaskAiTools {
                 .map(task -> toQueryRow(task, fallbackZone))
                 .filter(row -> row != null)
                 .filter(row -> !Boolean.TRUE.equals(unassignedOnly) || row.dto().assigneeId() == null)
-                .filter(row -> assigneeId == null || assigneeId.isBlank()
-                        || assigneeId.equals(String.valueOf(row.dto().assigneeId())))
+                .filter(row -> wantedAssigneeId == null || wantedAssigneeId.equals(row.dto().assigneeId()))
                 .filter(row -> status == null || status.isBlank() || status.equalsIgnoreCase(row.dto().status()))
                 .filter(row -> searchTerm == null || searchTerm.isBlank()
                         || (row.dto().title() != null

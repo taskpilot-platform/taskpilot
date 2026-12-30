@@ -389,8 +389,8 @@ public class TaskPilotAiTools {
 
     @Tool("Search, query, and filter tasks in a project. All filters except projectId are optional (can be null/empty). Supports keyword search and sorting.")
     public Object queryTasks(
-            @P("The ID of the project") String projectId,
-            @P(value = "Optional. Filter by assignee ID. Can be null/empty.", required = false) String assigneeId,
+            @P("The numeric ID of ONE project. For the tasks of every project use smartQuery with projectId \"all\".") String projectId,
+            @P(value = "Optional. Numeric member ID, or \"me\" for the current user.", required = false) String assigneeId,
             @P(value = "Optional. Filter by status (TODO, IN_PROGRESS, REVIEW, DONE). Can be null/empty.", required = false) String status,
             @P(value = "Optional. Set to true to find overdue tasks (dueDate < today). Can be null/empty.", required = false) Boolean isOverdue,
             @P(value = "Optional. Set to true to find tasks with dueDate = today. Can be null/empty.", required = false) Boolean dueToday,
