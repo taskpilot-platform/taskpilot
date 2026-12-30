@@ -167,6 +167,16 @@ class CopilotRoutingTest {
         assertThat(writeTools(rig)).isEmpty();
     }
 
+    @Test
+    void aCommandFromAFailedTurnDoesNotLeakIntoTheNextQuestion() throws Exception {
+        CopilotEngineRig rig = answerInWords("Cho tôi chi tiết task 65", UserMessage.from("Xóa task 12 giúp mình"));
+
+        List<String> userMessages = rig.requests.getFirst().messages().stream()
+                .filter(UserMessage.class::isInstance).map(message -> ((UserMessage) message).singleText()).toList();
+        assertThat(userMessages).containsExactly("Xóa task 12 giúp mình", "Cho tôi chi tiết task 65");
+        assertThat(writeTools(rig)).isEmpty();
+    }
+
     // ---- recommending a person
 
     @Test
