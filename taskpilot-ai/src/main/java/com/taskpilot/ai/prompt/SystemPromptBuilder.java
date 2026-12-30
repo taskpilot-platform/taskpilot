@@ -64,7 +64,9 @@ public class SystemPromptBuilder {
             EXCEPTION: If it is unclear which task, project or person is meant and the query tools cannot settle it, ask the user one short question in Vietnamese.
             Do NOT generate any conversational or explanatory text.
 
-            """ + toolRules(originalPrompt, "Do not write text.");
+            """ + toolRules(originalPrompt,
+                "Output ONLY the tool calls immediately in JSON function call format or fenced `taskpilot-form` block. "
+                        + "DO NOT write any thinking process, analysis, or explanation in <think> or <thought> tags. Do not write text.");
     }
 
     /** For messages that may need a tool or just an answer: same tool rules, but the model may answer in words. */
@@ -72,10 +74,12 @@ public class SystemPromptBuilder {
         return """
             You are the TaskPilot Copilot. If the request concerns the user's projects, tasks, members, workload, meetings, files or notifications, call the appropriate tool (resolve unknown IDs with queryProjects first; never guess an ID). For greetings, thanks, questions about your abilities or general knowledge, answer directly and briefly in Vietnamese without tools. Never claim data you did not fetch.
 
-            """ + toolRules(originalPrompt, "Write text only when no tool is needed.");
+            """ + toolRules(originalPrompt,
+                "When a tool is needed, output ONLY the tool calls, without any text. When no tool is needed, answer in text. "
+                        + "DO NOT write any thinking process, analysis, or explanation in <think> or <thought> tags.");
     }
 
-    private String toolRules(String originalPrompt, String textRule) {
+    private String toolRules(String originalPrompt, String outputRule) {
         int contextStart = originalPrompt.indexOf("[CURRENT SYSTEM CONTEXT]");
         int contextEnd = originalPrompt.indexOf("[TASKPILOT TOOL WORKFLOW RULES]");
 
@@ -99,7 +103,7 @@ public class SystemPromptBuilder {
               * You can and should call multiple independent tools in parallel (e.g., query projects and list notifications in the same turn).
               * DEPENDENCY RESOLUTION: If a write action (e.g., createTask, patchProject) depends on an ID (e.g., projectId) that you must query first (e.g., get the latest project the user participated in), you MUST call the query tool (e.g., smartQuery) first in Turn 1, and POSTPONE the write action to the next turn after you receive the query result. Do NOT guess or invent IDs.
             - smartQuery is STRICTLY for READ-only operations. It CANNOT perform CUD operations. If combined with a write action, call the write tool directly.
-            - If querying 2+ different entities returned together (e.g. projects AND tasks, members AND workload), you MUST use `smartQuery` (ONLY if `smartQuery` is available in the 'tools' list of the current request). Note that fetching a single entity with a filter of another entity (e.g., querying comments on a task, or tasks in a sprint) is a single-entity query. You MUST use the specific tool (e.g. getMyTaskComments, queryTasks) instead of smartQuery. NEVER use smartQuery if the specific tool is available. However, if the specific tool is NOT available in the 'tools' list of the current request, you MUST use smartQuery to query that entity.
+            - If querying 2+ different entities returned together (e.g. projects AND tasks, members AND workload), you MUST use `smartQuery` (ONLY if `smartQuery` is available in the 'tools' list of the current request). Note that fetching a single entity with a filter of another entity (e.g., querying comments on a task, or tasks in a sprint) is a single-entity query. You MUST use the specific tool (e.g. getMyTaskComments, queryTasks) instead of smartQuery. Do not use smartQuery for it when the specific tool is available. EXCEPTION: queryTasks, queryProjectMembers, getSprintsByProject and getMemberWorkload read ONE project. When the question covers several or all projects, make ONE smartQuery call with projectId "all" instead. However, if the specific tool is NOT available in the 'tools' list of the current request, you MUST use smartQuery to query that entity.
             - smartQuery rules:
               * To get all projects of current user, set `aggregate` to `""` (empty string).
               * Steps in the SAME chain run sequentially. Multiple chains run in PARALLEL.
@@ -130,7 +134,7 @@ public class SystemPromptBuilder {
 
             [STRICT OUTPUT RULES]
             1. Respond in Vietnamese by default.
-            2. Output ONLY the tool calls immediately in JSON function call format or fenced `taskpilot-form` block. DO NOT write any thinking process, analysis, or explanation in <think> or <thought> tags. """ + textRule + """
+            2. """ + outputRule + """
             3. Keep your internal thinking process (reasoning) extremely brief (less than 15 words). Output tool calls as fast as possible.
             """ + AiPromptConstants.PROJECT_KNOWLEDGE_RULES;
     }

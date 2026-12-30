@@ -64,6 +64,24 @@ class SystemPromptBuilderTest {
     }
 
     @Test
+    void thePromptThatAllowsAnAnswerDoesNotForbidItLaterOn() {
+        String assist = promptBuilder.buildAssistSystemPrompt("");
+        String command = promptBuilder.buildCompactSystemPrompt("");
+
+        assertFalse(assist.contains("Output ONLY the tool calls immediately"));
+        assertTrue(assist.contains("When no tool is needed, answer in text"));
+        assertTrue(command.contains("Output ONLY the tool calls immediately"));
+    }
+
+    @Test
+    void questionsAcrossProjectsAreSentToSmartQueryAlthoughQueryTasksIsAvailable() {
+        for (String prompt : List.of(promptBuilder.buildCompactSystemPrompt(""), promptBuilder.buildAssistSystemPrompt(""))) {
+            assertTrue(prompt.contains("read ONE project"));
+            assertFalse(prompt.contains("NEVER use smartQuery if the specific tool is available."));
+        }
+    }
+
+    @Test
     void malformedToolCallRetryKeepsProjectRetrievalAndGroundingRules() {
         for (boolean writeIntent : List.of(false, true)) {
             String prompt = promptBuilder.buildSimplerGemmaSystemPrompt(writeIntent);
