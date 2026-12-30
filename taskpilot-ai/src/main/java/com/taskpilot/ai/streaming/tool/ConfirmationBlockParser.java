@@ -2,6 +2,7 @@ package com.taskpilot.ai.streaming.tool;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -32,6 +33,8 @@ public class ConfirmationBlockParser {
     private static final Pattern RECORD_SUMMARY_PATTERN = Pattern.compile(
             "summary\\s*=\\s*(.*?)(?:,\\s*arguments=|,\\s*preview=|,\\s*expiresAt=|\\])",
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
+    private static final Pattern ATTEMPT_DETAIL_PATTERN = Pattern.compile("requestId|expected\\w*Version");
 
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
 
@@ -161,32 +164,27 @@ public class ConfirmationBlockParser {
         return (visibleText + "\n\n" + String.join("\n\n", blocks)).trim();
     }
 
+    /**
+     * Two proposals are the same when tool and arguments match. Request IDs and expected versions differ between
+     * attempts at the same change and do not count. The chat window uses the same rule (confirmationDedupeKey).
+     */
     public String confirmationBlockKey(Map<?, ?> confirmation) {
-        Object toolName = confirmation.get("toolName");
-        Object actionId = confirmation.get("actionId");
-        Object taskId = nestedValue(confirmation, "arguments", "taskId");
-        if (taskId == null) {
-            taskId = nestedValue(confirmation, "preview", "taskId");
+        Map<String, Object> change = new LinkedHashMap<>();
+        if (confirmation.get("arguments") instanceof Map<?, ?> arguments) {
+            arguments.forEach((name, value) -> {
+                if (!ATTEMPT_DETAIL_PATTERN.matcher(String.valueOf(name)).matches()) {
+                    change.put(String.valueOf(name), value);
+                }
+            });
         }
-        Object projectId = nestedValue(confirmation, "arguments", "projectId");
-        if (projectId == null) {
-            projectId = nestedValue(confirmation, "preview", "projectId");
+        if (!change.isEmpty()) {
+            try {
+                return confirmation.get("toolName") + "|"
+                        + objectMapper.writer().with(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS).writeValueAsString(change);
+            } catch (Exception ex) {
+                log.debug("[HumanInLoop] Arguments cannot be compared: {}", ex.getMessage());
+            }
         }
-        StringBuilder key = new StringBuilder(String.valueOf(toolName == null ? "pendingAction" : toolName));
-        if (taskId != null) {
-            key.append("|task:").append(taskId);
-        }
-        if (projectId != null) {
-            key.append("|project:").append(projectId);
-        }
-        return key.length() > 0 ? key.toString() : String.valueOf(actionId);
-    }
-
-    public Object nestedValue(Map<?, ?> source, String parentKey, String childKey) {
-        Object parent = source.get(parentKey);
-        if (parent instanceof Map<?, ?> nested) {
-            return nested.get(childKey);
-        }
-        return null;
+        return String.valueOf(confirmation.get("actionId"));
     }
 }

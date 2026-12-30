@@ -14,6 +14,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 @Component
 public class ToolSelectionPolicy {
@@ -28,6 +29,8 @@ public class ToolSelectionPolicy {
         "confirmPendingAction",
         "cancelPendingAction"
     );
+
+    private static final Pattern NUMBERED_TASK = Pattern.compile("\\b(?:task|cong viec|nhiem vu)\\s+(?:id\\s+|so\\s+)?\\d+\\b");
 
     private static final Set<String> REDUNDANT_UPDATE_TOOLS = Set.of(
         "updateProject",
@@ -54,6 +57,20 @@ public class ToolSelectionPolicy {
             boolean expanded,
             Long currentProjectId,
             int requestedMaxTools) {
+        return selectTools(message, allTools, detectedScopes, isWriteIntent, expanded, currentProjectId,
+                requestedMaxTools, List.of());
+    }
+
+    /** @param needed tools this turn depends on. They come before the ranked ones and count towards the limit */
+    public List<String> selectTools(
+            String message,
+            Map<String, ToolMeta> allTools,
+            Set<ToolScope> detectedScopes,
+            boolean isWriteIntent,
+            boolean expanded,
+            Long currentProjectId,
+            int requestedMaxTools,
+            List<String> needed) {
 
         int policyCap = expanded ? EXPANDED_MAX_TOOLS : DEFAULT_MAX_TOOLS;
         int maxTools = requestedMaxTools > 0 ? Math.min(requestedMaxTools, policyCap) : policyCap;
@@ -68,6 +85,14 @@ public class ToolSelectionPolicy {
             }
         }
 
+        // A numbered task: its project and current version are only known after reading it
+        if (NUMBERED_TASK.matcher(normalized).find() && allTools.containsKey("getTaskDetails")) {
+            selected.add("getTaskDetails");
+        }
+
+        needed.stream().filter(allTools::containsKey)
+                .limit(Math.max(0, maxTools - selected.size())).forEach(selected::add);
+
         // 2. Knowledge / Document inquiry heuristic
         boolean isKnowledgeInquiry = detectedScopes.contains(ToolScope.KNOWLEDGE)
             || (message != null && message.contains("?"))
@@ -77,7 +102,7 @@ public class ToolSelectionPolicy {
             ))
             || KeywordMatcher.matchesAny(normalized, List.of("la gi", "the nao", "nhu the nao", "o dau", "sao"));
 
-        if (isKnowledgeInquiry && allTools.containsKey("searchProjectKnowledge")) {
+        if (isKnowledgeInquiry && selected.size() < maxTools && allTools.containsKey("searchProjectKnowledge")) {
             selected.add("searchProjectKnowledge");
         }
 
@@ -198,7 +223,7 @@ public class ToolSelectionPolicy {
         if (toolName.startsWith("move")) {
             return KeywordMatcher.matchesAny(normalized, List.of("move", "di chuyen", "kanban", "chuyen cot"));
         }
-        if (toolName.startsWith("assign")) {
+        if (toolName.startsWith("assign") || toolName.equals("recommendAndAssignTask")) {
             return KeywordMatcher.matchesAny(normalized, List.of("assign", "reassign", "giao", "gan", "phan cong", "vao sprint", "dua vao sprint"));
         }
         if (toolName.startsWith("start")) {
@@ -217,7 +242,7 @@ public class ToolSelectionPolicy {
             return KeywordMatcher.matchesAny(normalized, List.of("dat lich", "len lich", "tao cuoc hop", "schedule meeting", "hen lich"));
         }
         if (toolName.startsWith("submit")) {
-            return KeywordMatcher.matchesAny(normalized, List.of("nop", "gui duyet", "submit"));
+            return KeywordMatcher.matchesAny(normalized, List.of("nop", "gui duyet", "submit", "hoan thanh", "xong", "done"));
         }
         if (toolName.startsWith("withdraw")) {
             return KeywordMatcher.matchesAny(normalized, List.of("rut", "huy nop", "withdraw"));

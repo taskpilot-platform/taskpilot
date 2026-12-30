@@ -20,6 +20,27 @@ import static com.taskpilot.ai.tools.support.AiToolSupport.*;
 @Component
 public class SystemAiTools {
 
+    public static final String SMART_QUERY_DESCRIPTION =
+            "Execute multiple query chains in parallel. Each chain is a sequence of dependent queries. " +
+            "Entities with their filters: projects(projectId, status, role, searchTerm), " +
+            "tasks(projectId, sprintId, taskId, status, assigneeId, unassignedOnly, dueToday, isOverdue, searchTerm), " +
+            "members(projectId, role, searchTerm), sprints(projectId, status), workload(projectId), " +
+            "comments(projectId, taskId, mentionedMe), notifications(unreadOnly), skills(keyword). " +
+            "status accepts several values separated by commas; assigneeId is a numeric ID or \"me\". " +
+            "tasks, members, sprints and workload need filters.projectId: one project ID, or \"all\" only when the question covers every project of the user. " +
+            "'ref' passes projectId, sprintId or taskId from an earlier step of the SAME chain that returns exactly one row. " +
+            "'aggregate' selects one project: $latest, $mostMembers, $mostTasks. " +
+            "Read long lists with 'sort' (e.g. \"dueDate ASC\"), 'limit' (max 50) and 'offset'. " +
+            "In the result, 'errors' says how to correct a rejected step; 'coverage' says which projects were read, how many rows matched and what is missing. " +
+            "CRITICAL: Do NOT call this tool if the request involves any write/CUD operations (e.g. createTask, patchTask, createProject). You MUST call the specific CUD tool directly in the first turn.";
+
+    public static final String SMART_QUERY_CHAINS_DESCRIPTION =
+            "List of query chains. Each chain is a list of sequential query steps. " +
+            "Example: " +
+            "[{\"steps\": [{\"key\":\"p\", \"entity\":\"projects\", \"aggregate\":\"$latest\"}, " +
+            "{\"key\":\"t\", \"entity\":\"tasks\", \"ref\":{\"projectId\":\"p\"}, \"filters\":{\"dueToday\":\"true\"}}]}, " +
+            "{\"steps\": [{\"key\":\"w\", \"entity\":\"workload\", \"filters\":{\"projectId\":\"all\"}, \"sort\":\"activeWorkloadScore DESC\", \"limit\":1}]}]";
+
     private final PendingAiActionService pendingAiActionService;
     private final SmartQueryService smartQueryService;
 
@@ -31,7 +52,7 @@ public class SystemAiTools {
         this.smartQueryService = smartQueryService;
     }
 
-    @Tool("Confirm and execute a pending write action by its unique action ID.")
+    @Tool("Executes nothing: a pending action only runs when the user presses its confirmation button. Never call this for an action you have just proposed.")
     public Object confirmPendingAction(@P("Pending action ID returned by a confirmationRequired tool result") String actionId) {
         return "Confirmation requires the application's explicit action button; chat text cannot execute writes.";
     }
@@ -49,19 +70,9 @@ public class SystemAiTools {
     }
 
 
-    @Tool("Execute multiple query chains in parallel. Each chain is a sequence of dependent queries. " +
-          "Chains run simultaneously on separate threads for maximum speed. " +
-          "Entities: projects, tasks, members, sprints, comments, workload, notifications. " +
-          "Use 'ref' within a chain to reference previous step results by key name. " +
-          "Use 'aggregate' for special project selection: $latest, $mostMembers, $mostTasks. " +
-          "CRITICAL: Do NOT call this tool if the request involves any write/CUD operations (e.g. createTask, patchTask, createProject). You MUST call the specific CUD tool directly in the first turn.")
+    @Tool(SMART_QUERY_DESCRIPTION)
     public Object smartQuery(
-        @P("List of query chains. Each chain is a list of sequential query steps. " +
-           "Example: " +
-           "[{\"steps\": [{\"key\":\"p\", \"entity\":\"projects\", \"aggregate\":\"$latest\"}, " +
-           "{\"key\":\"t\", \"entity\":\"tasks\", \"ref\":{\"projectId\":\"p\"}, \"filters\":{\"dueToday\":\"true\"}}]}, " +
-           "{\"steps\": [{\"key\":\"all\", \"entity\":\"projects\"}, " +
-           "{\"key\":\"w\", \"entity\":\"workload\", \"ref\":{\"projectId\":\"all\"}, \"sort\":\"activeWorkloadScore DESC\", \"limit\":1}]}]") 
+        @P(SMART_QUERY_CHAINS_DESCRIPTION)
         List<java.util.Map> chains
     ) {
         Long userId = ToolExecutionContext.requireUserId();

@@ -29,6 +29,7 @@ import com.taskpilot.ai.streaming.postprocess.SessionPostProcessor;
 import com.taskpilot.ai.streaming.sse.AiSseTransport;
 import com.taskpilot.ai.streaming.tool.ConfirmationBlockParser;
 import com.taskpilot.ai.streaming.tool.StreamingToolCoordinator;
+import com.taskpilot.ai.tools.ProviderToolSchemas;
 import com.taskpilot.infrastructure.observability.TaskPilotMetrics;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
@@ -39,7 +40,6 @@ import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
-import dev.langchain4j.model.chat.request.ToolChoice;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import jakarta.annotation.PreDestroy;
@@ -81,6 +81,9 @@ public class StreamingChatEngine {
 
     private static final int MAX_TOOL_ROUNDS = 4;
     private static final int MAX_CONSECUTIVE_SAME_TOOL_EXECUTIONS = 3;
+    private static final Pattern PROPOSED_TOOL_PATTERN = Pattern.compile("\"(?:toolName|intent)\"\\s*:\\s*\"([^\"]+)\"");
+    private static final List<String> ASSIGNMENT_TOOLS =
+            List.of("assignTaskToMemberByName", "assignTaskToMember", "recommendAndAssignTask");
     private static final int DEFAULT_CONTEXT_MAX_TOKENS = 32768;
     private static final int LARGE_CONTEXT_MAX_TOKENS = 128_000;
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
@@ -302,7 +305,7 @@ public class StreamingChatEngine {
             int toolRound,
             boolean requiresAHP,
             boolean requiresTools,
-            String lastToolName,
+            String lastToolCalls,
             int consecutiveToolExecutions,
             List<Map<String, Object>> toolCallSummaries,
             LinkedHashSet<String> toolNames,
@@ -331,7 +334,7 @@ public class StreamingChatEngine {
         tracker.activate(initialCandidate);
         turn.activeModelName.set(initialCandidate.model());
         scheduleTurnDeadline(turn);
-        streamRoundInternal(turn, toolRound, model, initialCandidate, lastToolName, consecutiveToolExecutions,
+        streamRoundInternal(turn, toolRound, model, initialCandidate, lastToolCalls, consecutiveToolExecutions,
                 retryCount, modelKeyAttempts, TurnAttemptTracker.CallKind.NORMAL_ROUND);
     }
 
@@ -340,7 +343,7 @@ public class StreamingChatEngine {
             int toolRound,
             StreamingChatModel model,
             ModelCandidate candidate,
-            String lastToolName,
+            String lastToolCalls,
             int consecutiveToolExecutions,
             int retryCount,
             int modelKeyAttempts,
@@ -381,6 +384,7 @@ public class StreamingChatEngine {
         final boolean isGemma = modelName != null && (modelName.contains("gemma-") || modelName.contains("gemma4")) && (routingService.isGeminiModel(model) || !modelName.contains("/"));
         final boolean isGemmaModel = modelName != null && (modelName.contains("gemma-") || modelName.contains("gemma4") || modelName.toLowerCase().contains("gemma"));
         final Collection<String> currentAllowedTools = new ArrayList<>();
+        final boolean toolCallExpected = requiresTools && routingService.expectsToolCall(userInput, history);
 
         List<ChatMessage> sanitizedHistory = sanitizer.cleanAndAlternateRoles(
                 compactor.compactHistoryForRequest(
@@ -391,8 +395,10 @@ public class StreamingChatEngine {
         if (!sanitizedHistory.isEmpty() && sanitizedHistory.get(0) instanceof SystemMessage sysMsg) {
             String text = sysMsg.text();
             String modified;
-            if (requiresTools) {
-                modified = promptBuilder.buildCompactSystemPrompt(text);
+            if (requiresTools && toolRound < MAX_TOOL_ROUNDS) {
+                // Only the first step of a command has to be a tool call; what the tools return is told in words
+                modified = toolCallExpected && toolRound == 0 ? promptBuilder.buildCompactSystemPrompt(text)
+                        : promptBuilder.buildAssistSystemPrompt(text);
             } else {
                 modified = """
                     You are the Assistant of the TaskPilot system. Your purpose is to answer the user's question directly and concisely in Vietnamese based on the provided tool results in the conversation history.
@@ -404,79 +410,33 @@ public class StreamingChatEngine {
         }
 
         List<ToolSpecification> toolSpecs = null;
-        ToolChoice toolChoice = null;
 
-        if (requiresAHP) {
-            if (toolRound == 0) {
-                List<ToolSpecification> ahpOnly = toolCallingRegistryService
-                        .toolSpecificationsByNames(List.of("recommendAssignmentCandidates", "recommendTaskAssignmentCandidates"));
-                if (!ahpOnly.isEmpty()) {
-                    toolSpecs = ahpOnly;
-                    toolChoice = ToolChoice.AUTO;
-                    log.info("[Gatekeeper] requiresAHP=true -> forcing recommendAssignmentCandidates");
-                } else {
-                    log.warn("[Gatekeeper] requiresAHP=true but recommendAssignmentCandidates tool not found");
-                }
-            } else {
-                log.info("[Gatekeeper] requiresAHP=true -> disabling further tool rounds, routing to text-only");
-                timeoutFallbackHandler.forceTextOnlyResponse(
-                        emitter, emitterCompleted, session, sessionId, userId, userInput,
-                        history, systemPrompt, model, modelName, startTime,
-                        false, clientMessageId, fullResponse,
-                        clientDisconnected, generatingMarked, requiresAHP,
-                        toolCallSummaries, toolNames,
-                        "Based on the tool data already provided in the context above, provide your final recommendation now. Do not call any tools.",
-                        turn.tracker, candidate);
-                return;
-            }
-        } else if (requiresTools && toolRound < MAX_TOOL_ROUNDS) {
+        if (requiresTools && toolRound < MAX_TOOL_ROUNDS) {
             boolean expanded = (retryCount > 0);
             int maxTools = expanded ? 40 : 30;
-            List<String> dynamicToolNames = new ArrayList<>(toolCallingRegistryService.selectToolNames(userInput, maxTools, expanded));
-
-            try {
-                List<ChatMessageEntity> dbMsgs = messageRepository.findLastNBySessionId(
-                        sessionId, PageRequest.of(0, 5));
-                for (ChatMessageEntity dbMsg : dbMsgs) {
-                    if (dbMsg.getSender() == SenderType.ASSISTANT) {
-                        String content = dbMsg.getContent();
-                        if (content != null) {
-                            Matcher mConfirm = Pattern.compile("\"toolName\"\\s*:\\s*\"([^\"]+)\"").matcher(content);
-                            while (mConfirm.find()) {
-                                String tName = mConfirm.group(1);
-                                if (!dynamicToolNames.contains(tName)) {
-                                    dynamicToolNames.add(tName);
-                                    log.info("[streamRound] Multi-turn: injected pending tool {} from database history", tName);
-                                }
-                            }
-                            Matcher mForm = Pattern.compile("\"intent\"\\s*:\\s*\"([^\"]+)\"").matcher(content);
-                            while (mForm.find()) {
-                                String tName = mForm.group(1);
-                                if (!dynamicToolNames.contains(tName)) {
-                                    dynamicToolNames.add(tName);
-                                    log.info("[streamRound] Multi-turn: injected pending tool {} from database history form intent", tName);
-                                }
-                            }
-                        }
-                    }
-                }
-            } catch (Exception e) {
-                log.warn("[streamRound] Failed to scan database history for pending tools: {}", e.getMessage());
+            List<String> needed = new ArrayList<>();
+            if (requiresAHP) {
+                addIfAbsent(needed, StreamingToolCoordinator.RECOMMENDATION_TOOLS);
             }
+            if (routingService.continuesAssignment(userInput, history)) {
+                addIfAbsent(needed, ASSIGNMENT_TOOLS);
+            }
+            String latestAnswer = latestAnswer(sessionId);
+            List<String> proposed = PROPOSED_TOOL_PATTERN.matcher(latestAnswer).results()
+                    .map(match -> match.group(1)).distinct().toList();
+            addIfAbsent(needed, routingService.continuedTools(userInput, proposed));
+            // A command that led to a card is settled. Without one it may still wait for the answer to a question
+            String request = proposed.isEmpty() ? routingService.requestBehind(userInput, latestAnswer, history) : userInput;
+            List<String> dynamicToolNames = new ArrayList<>(
+                    toolCallingRegistryService.selectToolNames(request, maxTools, expanded, needed));
 
             String normalizedInput = routingService.normalize(userInput);
             boolean isConfirmOrCancel = normalizedInput.contains("xac nhan") || normalizedInput.contains("confirm")
                     || normalizedInput.contains("dong y") || normalizedInput.contains("huy bo") || normalizedInput.contains("cancel")
                     || normalizedInput.contains("confirmed") || (userInput != null && userInput.matches(".*\\b[a-f0-9-]{24,}\\b.*"));
             if (isConfirmOrCancel) {
-                if (!dynamicToolNames.contains("confirmPendingAction")) {
-                    dynamicToolNames.add("confirmPendingAction");
-                }
-                if (!dynamicToolNames.contains("cancelPendingAction")) {
-                    dynamicToolNames.add("cancelPendingAction");
-                }
+                addIfAbsent(dynamicToolNames, List.of("confirmPendingAction", "cancelPendingAction"));
             }
-            currentAllowedTools.addAll(dynamicToolNames);
             toolSpecs = toolCallingRegistryService.toolSpecificationsByNames(dynamicToolNames);
             log.info("[streamRound] Dynamic tools round={} expanded={} model={} (isGemmaModel={}) -> injecting {} tool specs: {}",
                     toolRound, expanded, modelName, isGemmaModel, toolSpecs.size(), dynamicToolNames);
@@ -506,7 +466,6 @@ public class StreamingChatEngine {
             log.warn("[TokenGuard] Dropping tools to stay under {} budget: history~{} tools~{} output={}",
                     modelBudget, historyTokens, toolSpecTokens, resolvedMaxOutput);
             toolSpecs = null;
-            toolChoice = null;
             resolvedMaxOutput = Math.min(maxOutputTokens, Math.max(500, modelBudget - historyTokens - safetyMargin));
         }
 
@@ -515,10 +474,8 @@ public class StreamingChatEngine {
                 .maxOutputTokens(resolvedMaxOutput);
 
         if (toolSpecs != null && !toolSpecs.isEmpty()) {
-            requestBuilder.toolSpecifications(toolSpecs);
-            if (toolChoice != null) {
-                requestBuilder.toolChoice(toolChoice);
-            }
+            requestBuilder.toolSpecifications(ProviderToolSchemas.forProvider(candidate.provider(), toolSpecs));
+            toolSpecs.forEach(spec -> currentAllowedTools.add(spec.name()));
         }
 
         ChatRequest request = requestBuilder.build();
@@ -539,7 +496,7 @@ public class StreamingChatEngine {
                 log.warn("[SSE] {} for session {} using model {}", timeoutMsg, sessionId, modelName);
                 ModelFailureClassifier.Failure failure = ModelFailureClassifier.classify(
                         new RuntimeException(timeoutMsg), true, false, clock.instant());
-                failover(turn, toolRound, model, candidate, lastToolName, consecutiveToolExecutions,
+                failover(turn, toolRound, model, candidate, lastToolCalls, consecutiveToolExecutions,
                         retryCount, modelKeyAttempts, failure);
             }
         }, Math.max(1L, timeoutDelay), TimeUnit.SECONDS);
@@ -614,7 +571,8 @@ public class StreamingChatEngine {
 
                 if (aiMessage != null && aiMessage.text() != null && !aiMessage.hasToolExecutionRequests()) {
                     String text = aiMessage.text().trim();
-                    List<ToolExecutionRequest> extractedRequests = recoverHallucinatedToolCalls(text);
+                    List<ToolExecutionRequest> extractedRequests = currentAllowedTools.isEmpty()
+                            ? List.of() : recoverHallucinatedToolCalls(text);
                     if (!extractedRequests.isEmpty()) {
                         log.warn("[AiChat] Recovered hallucinated tool calls from text!");
                         String cleanedText = text.replaceAll("(?s)```json\\s*\\{.*?\\}\\s*```", "").trim()
@@ -643,7 +601,8 @@ public class StreamingChatEngine {
                         }
                     } else {
                         boolean regexMissingTool = text.matches("(?is).*(không có công cụ|không tìm thấy công cụ|không thể thực hiện|không có quyền truy cập|not provided with a tool|missing tool|cannot perform|cannot access).*");
-                        boolean executionExpectedButNoToolCalled = (toolRound == 0) && requiresTools && extractedRequests.isEmpty() && !text.matches("(?is).*(vui lòng|bạn có muốn|cung cấp thêm|task là gì).*");
+                        boolean executionExpectedButNoToolCalled = (toolRound == 0) && toolCallExpected && extractedRequests.isEmpty()
+                                && !text.endsWith("?") && !text.matches("(?is).*(vui lòng|bạn có muốn|cung cấp thêm|task là gì).*");
 
                         if (toolRound == 0 && extractedRequests.isEmpty() && (explicitMissingTool || regexMissingTool || executionExpectedButNoToolCalled) && retryCount == 0) {
                             log.warn("[Fallback] Missing tool detected. Retrying with expanded context and tools enabled...");
@@ -660,18 +619,18 @@ public class StreamingChatEngine {
 
                 if (aiMessage != null && aiMessage.hasToolExecutionRequests()) {
                     StreamingToolCoordinator.ToolLoopState nextToolState = toolCoordinator.advanceToolLoopState(
-                            lastToolName, consecutiveToolExecutions, aiMessage.toolExecutionRequests());
+                            lastToolCalls, consecutiveToolExecutions, aiMessage.toolExecutionRequests(), turn.ledger);
 
                     if (nextToolState.consecutiveCount() > MAX_CONSECUTIVE_SAME_TOOL_EXECUTIONS) {
-                        log.warn("[AiChat] Tool loop guard hit for session {}: tool={} repeated {} times",
-                                sessionId, nextToolState.toolName(), nextToolState.consecutiveCount());
+                        log.warn("[AiChat] Tool loop guard hit for session {}: the same {} call(s) repeated {} times",
+                                sessionId, aiMessage.toolExecutionRequests().size(), nextToolState.consecutiveCount());
                         timeoutFallbackHandler.forceTextOnlyResponse(
                                 emitter, emitterCompleted, session, sessionId, userId, userInput,
                                 history, systemPrompt, model, modelName, startTime,
                                 false, clientMessageId, fullResponse,
                                 clientDisconnected, generatingMarked, requiresAHP,
                                 toolCallSummaries, toolNames,
-                                "The same tool was requested too many times. Provide a final answer using the data already gathered, without calling more tools.",
+                                "The same tool call was requested too many times. Provide a final answer using the data already gathered, without calling more tools.",
                                 turn.tracker, candidate, turn.terminated, turn::cancelTurnDeadline);
                         return;
                     }
@@ -772,8 +731,12 @@ public class StreamingChatEngine {
                     chatStreamStatusService.updatePhase(sessionId, clientMessageId, Phase.THINKING, modelName, null, null);
                     sseTransport.safeSend(emitter, "phase", Phase.THINKING.name(), null);
 
-                    if (requiresAHP) {
-                        log.info("[Gatekeeper] requiresAHP=true -> tool done, routing to forceTextOnlyResponse");
+                    // A failed call returns a plain message instead of JSON; the model may then correct it.
+                    boolean recommended = toolResults.stream()
+                            .anyMatch(result -> StreamingToolCoordinator.RECOMMENDATION_TOOLS.contains(result.toolName())
+                                    && result.text() != null && result.text().matches("(?s)\\s*[{\\[].*"));
+                    if (requiresAHP && recommended) {
+                        log.info("[Gatekeeper] requiresAHP=true -> recommendation done, routing to forceTextOnlyResponse");
                         timeoutFallbackHandler.forceTextOnlyResponse(
                                 emitter, emitterCompleted, session, sessionId, userId, userInput,
                                 history, systemPrompt, model, modelName, startTime,
@@ -827,11 +790,11 @@ public class StreamingChatEngine {
                                     clientMessageId, fullResponse, clientDisconnected, generatingMarked,
                                     toolResultsText, timeoutScheduler,
                                     () -> streamRoundInternal(turn, toolRound + 1, model, candidate,
-                                            nextToolState.toolName(), nextToolState.consecutiveCount(),
+                                            nextToolState.calls(), nextToolState.consecutiveCount(),
                                             retryCount, modelKeyAttempts, TurnAttemptTracker.CallKind.NORMAL_ROUND));
                         } else {
                             streamRoundInternal(turn, toolRound + 1, model, candidate,
-                                    nextToolState.toolName(), nextToolState.consecutiveCount(),
+                                    nextToolState.calls(), nextToolState.consecutiveCount(),
                                     retryCount, modelKeyAttempts, TurnAttemptTracker.CallKind.NORMAL_ROUND);
                         }
                     }
@@ -934,7 +897,7 @@ public class StreamingChatEngine {
                 }
                 log.error("[SSE] Model {} failed for session {}: {}", modelName, sessionId, error != null ? error.getMessage() : "null");
                 ModelFailureClassifier.Failure failure = ModelFailureClassifier.classify(error, false, false, clock.instant());
-                failover(turn, toolRound, model, candidate, lastToolName, consecutiveToolExecutions,
+                failover(turn, toolRound, model, candidate, lastToolCalls, consecutiveToolExecutions,
                         retryCount, modelKeyAttempts, failure);
             }
         };
@@ -966,7 +929,7 @@ public class StreamingChatEngine {
             int toolRound,
             StreamingChatModel currentModel,
             ModelCandidate currentCandidate,
-            String lastToolName,
+            String lastToolCalls,
             int consecutiveToolExecutions,
             int retryCount,
             int keyAttempt,
@@ -992,7 +955,7 @@ public class StreamingChatEngine {
                 String nextName = routingService.getModelName(legacyNext);
                 String nextProvider = routingService.getModelProvider(legacyNext);
                 ModelCandidate nextCandidate = new ModelCandidate(nextProvider, nextName, turn.requiresTools, ModelCandidate.Source.DEFAULT_CHAIN);
-                switchToCandidate(turn, toolRound, legacyNext, nextCandidate, lastToolName, consecutiveToolExecutions, retryCount);
+                switchToCandidate(turn, toolRound, legacyNext, nextCandidate, lastToolCalls, consecutiveToolExecutions, retryCount);
                 return;
             }
         }
@@ -1010,7 +973,7 @@ public class StreamingChatEngine {
             sseTransport.safeSend(turn.emitter, "model", keyLabel, null);
             sseTransport.safeSend(turn.emitter, "phase", Phase.THINKING.name(), null);
             streamRoundInternal(turn, toolRound, currentModel, currentCandidate,
-                    lastToolName, consecutiveToolExecutions, retryCount, nextKeyAttempt,
+                    lastToolCalls, consecutiveToolExecutions, retryCount, nextKeyAttempt,
                     TurnAttemptTracker.CallKind.KEY_ROTATION);
             return;
         }
@@ -1025,10 +988,10 @@ public class StreamingChatEngine {
                 ModelFailureClassifier.Failure missingModelFailure = new ModelFailureClassifier.Failure(
                         ModelFailureClassifier.Kind.NON_RETRYABLE, java.util.Optional.empty(),
                         ModelFailureClassifier.QuotaScope.MODEL, "Resolved model instance is null");
-                failover(turn, toolRound, null, nextCandidate, lastToolName, consecutiveToolExecutions, retryCount, 1, missingModelFailure);
+                failover(turn, toolRound, null, nextCandidate, lastToolCalls, consecutiveToolExecutions, retryCount, 1, missingModelFailure);
                 return;
             }
-            switchToCandidate(turn, toolRound, nextModel, nextCandidate, lastToolName, consecutiveToolExecutions, retryCount);
+            switchToCandidate(turn, toolRound, nextModel, nextCandidate, lastToolCalls, consecutiveToolExecutions, retryCount);
             return;
         }
 
@@ -1042,7 +1005,7 @@ public class StreamingChatEngine {
             int toolRound,
             StreamingChatModel nextModel,
             ModelCandidate nextCandidate,
-            String lastToolName,
+            String lastToolCalls,
             int consecutiveToolExecutions,
             int retryCount) {
         if (turn.isTerminated()) {
@@ -1070,7 +1033,7 @@ public class StreamingChatEngine {
         }
 
         streamRoundInternal(turn, toolRound, nextModel, nextCandidate,
-                lastToolName, consecutiveToolExecutions, retryCount, 1,
+                lastToolCalls, consecutiveToolExecutions, retryCount, 1,
                 TurnAttemptTracker.CallKind.FAILOVER);
     }
 
@@ -1124,6 +1087,22 @@ public class StreamingChatEngine {
         sseTransport.safeSend(turn.emitter, "phase", Phase.FAILED.name(), null);
         sseTransport.safeSend(turn.emitter, "error", statusPayload, null);
         sseTransport.safeComplete(turn.emitter, turn.emitterCompleted);
+    }
+
+    /** The latest answer with its cards and forms. Older ones belong to what was talked about before. */
+    private String latestAnswer(Long sessionId) {
+        try {
+            return messageRepository.findLastNBySessionId(sessionId, PageRequest.of(0, 5)).stream()
+                    .filter(message -> message.getSender() == SenderType.ASSISTANT && message.getContent() != null)
+                    .findFirst().map(ChatMessageEntity::getContent).orElse("");
+        } catch (Exception e) {
+            log.warn("[streamRound] Failed to read the latest answer from the database: {}", e.getMessage());
+            return "";
+        }
+    }
+
+    private static void addIfAbsent(List<String> names, List<String> additions) {
+        additions.stream().filter(name -> !names.contains(name)).forEach(names::add);
     }
 
     private List<ToolExecutionRequest> recoverHallucinatedToolCalls(String text) {

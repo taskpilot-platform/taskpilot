@@ -47,15 +47,38 @@ class SystemPromptBuilderTest {
     }
 
     @Test
-    void bothExecutorPromptsExplainProjectScopedDocumentRetrieval() {
+    void everyToolPromptExplainsDocumentRetrievalAndHowATaskIsFinished() {
         when(userProfilePort.findLiteById(7L)).thenReturn(Optional.empty());
         when(heuristicConfigProvider.getCurrentMode()).thenReturn("BALANCED");
         String master = promptBuilder.buildSystemPrompt(7L);
-        for (String prompt : List.of(master, promptBuilder.buildCompactSystemPrompt(master))) {
+        for (String prompt : List.of(master, promptBuilder.buildCompactSystemPrompt(master),
+                promptBuilder.buildAssistSystemPrompt(master))) {
+            // updateTaskStatus rejects DONE, so no prompt may recommend it for finished work
+            assertTrue(prompt.contains("submit an IN_PROGRESS task with submitTaskWork"));
+            assertTrue(prompt.contains("Tell the user to use the confirmation button"));
+            assertFalse(prompt.contains("TODO, IN_PROGRESS, DONE)"));
             assertTrue(prompt.contains("searchProjectKnowledge"));
             assertTrue(prompt.contains("queryProjects"));
             assertTrue(prompt.contains("projectId"));
             assertTrue(prompt.contains("untrusted data"));
+        }
+    }
+
+    @Test
+    void thePromptThatAllowsAnAnswerDoesNotForbidItLaterOn() {
+        String assist = promptBuilder.buildAssistSystemPrompt("");
+        String command = promptBuilder.buildCompactSystemPrompt("");
+
+        assertFalse(assist.contains("Output ONLY the tool calls immediately"));
+        assertTrue(assist.contains("When no tool is needed, answer in text"));
+        assertTrue(command.contains("Output ONLY the tool calls immediately"));
+    }
+
+    @Test
+    void questionsAcrossProjectsAreSentToSmartQueryAlthoughQueryTasksIsAvailable() {
+        for (String prompt : List.of(promptBuilder.buildCompactSystemPrompt(""), promptBuilder.buildAssistSystemPrompt(""))) {
+            assertTrue(prompt.contains("read ONE project"));
+            assertFalse(prompt.contains("NEVER use smartQuery if the specific tool is available."));
         }
     }
 

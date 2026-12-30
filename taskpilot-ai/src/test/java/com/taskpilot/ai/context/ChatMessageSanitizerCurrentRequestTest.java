@@ -7,6 +7,8 @@ import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -74,6 +76,25 @@ class ChatMessageSanitizerCurrentRequestTest {
                 .map(m -> ((AiMessage) m).text())
                 .toList();
         assertThat(aiTexts).noneMatch(t -> t.contains("Đã xác nhận") || t.contains("Đã hủy"));
+    }
+
+    /** The first turn failed, or its answer is one the sanitizer leaves out: either way no answer stands in between. */
+    @ParameterizedTest
+    @ValueSource(strings = {"", "Đã hủy thao tác."})
+    void anOldCommandWithoutAnAnswerIsNotJoinedToTheCurrentRequest(String answerLeftOut) {
+        List<ChatMessage> history = new ArrayList<>(List.of(SystemMessage.from("System prompt"),
+                UserMessage.from("Xóa task 12 giúp mình")));
+        if (!answerLeftOut.isEmpty()) {
+            history.add(AiMessage.from(answerLeftOut));
+        }
+        history.add(UserMessage.from("Cho tôi chi tiết task 65"));
+
+        List<ChatMessage> sent = sanitizer.cleanAndAlternateRoles(sanitizer.sanitizeHistoryForTools(history), false);
+
+        assertThat(sent).hasSize(4);
+        assertThat(((UserMessage) sent.get(1)).singleText()).isEqualTo("Xóa task 12 giúp mình");
+        assertThat(((AiMessage) sent.get(2)).text()).contains("do not act on it");
+        assertThat(((UserMessage) sent.get(3)).singleText()).isEqualTo("Cho tôi chi tiết task 65");
     }
 
     @Test

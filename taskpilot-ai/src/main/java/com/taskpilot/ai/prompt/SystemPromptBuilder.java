@@ -54,12 +54,37 @@ public class SystemPromptBuilder {
         return updated;
     }
 
+    /** For messages only a tool can serve. */
     public String buildCompactSystemPrompt(String originalPrompt) {
+        return """
+
+            You are the Backend Executor Agent of the TaskPilot system. Your SOLE purpose is to execute system instructions by calling the appropriate tools.
+            YOU MUST NOT answer the user's question directly with text. YOU MUST ONLY call tools to fetch data or perform actions.
+            EXCEPTION: If the user asks to perform an action or query but the required tool is not available, you MUST output exactly: MISSING_TOOL: <short reason>
+            EXCEPTION: If it is unclear which task, project or person is meant and the query tools cannot settle it, ask the user one short question in Vietnamese.
+            Do NOT generate any conversational or explanatory text.
+
+            """ + toolRules(originalPrompt,
+                "Output ONLY the tool calls immediately in JSON function call format or fenced `taskpilot-form` block. "
+                        + "DO NOT write any thinking process, analysis, or explanation in <think> or <thought> tags. Do not write text.");
+    }
+
+    /** For messages that may need a tool or just an answer: same tool rules, but the model may answer in words. */
+    public String buildAssistSystemPrompt(String originalPrompt) {
+        return """
+            You are the TaskPilot Copilot. If the request concerns the user's projects, tasks, members, workload, meetings, files or notifications, call the appropriate tool (resolve unknown IDs with queryProjects first; never guess an ID). For greetings, thanks, questions about your abilities or general knowledge, answer directly and briefly in Vietnamese without tools. Never claim data you did not fetch.
+
+            """ + toolRules(originalPrompt,
+                "When a tool is needed, output ONLY the tool calls, without any text. When no tool is needed, answer in text. "
+                        + "DO NOT write any thinking process, analysis, or explanation in <think> or <thought> tags.");
+    }
+
+    private String toolRules(String originalPrompt, String outputRule) {
         int contextStart = originalPrompt.indexOf("[CURRENT SYSTEM CONTEXT]");
         int contextEnd = originalPrompt.indexOf("[TASKPILOT TOOL WORKFLOW RULES]");
 
         String contextSection;
-        log.info("[AI Config] buildCompactSystemPrompt: contextStart={}, contextEnd={}", contextStart, contextEnd);
+        log.info("[AI Config] System context section: contextStart={}, contextEnd={}", contextStart, contextEnd);
         if (contextStart != -1 && contextEnd != -1) {
             contextSection = originalPrompt.substring(contextStart, contextEnd).trim();
         } else {
@@ -70,14 +95,7 @@ public class SystemPromptBuilder {
                 """;
         }
 
-        return """
-
-            You are the Backend Executor Agent of the TaskPilot system. Your SOLE purpose is to execute system instructions by calling the appropriate tools.
-            YOU MUST NOT answer the user's question directly with text. YOU MUST ONLY call tools to fetch data or perform actions.
-            EXCEPTION: If the user asks to perform an action or query but the required tool is not available, you MUST output exactly: MISSING_TOOL: <short reason>
-            Do NOT generate any conversational or explanatory text.
-
-            """ + contextSection + """
+        return contextSection + """
 
             [CRITICAL WORKFLOW RULES]
             - You MUST ONLY call tools that are explicitly defined in the 'tools' list of the current request. DO NOT call any other tools (e.g. 'smartQuery') if they are not in the 'tools' list of the current turn, even if you saw them in the conversation history.
@@ -85,28 +103,28 @@ public class SystemPromptBuilder {
               * You can and should call multiple independent tools in parallel (e.g., query projects and list notifications in the same turn).
               * DEPENDENCY RESOLUTION: If a write action (e.g., createTask, patchProject) depends on an ID (e.g., projectId) that you must query first (e.g., get the latest project the user participated in), you MUST call the query tool (e.g., smartQuery) first in Turn 1, and POSTPONE the write action to the next turn after you receive the query result. Do NOT guess or invent IDs.
             - smartQuery is STRICTLY for READ-only operations. It CANNOT perform CUD operations. If combined with a write action, call the write tool directly.
-            - If querying 2+ different entities returned together (e.g. projects AND tasks, members AND workload), you MUST use `smartQuery` (ONLY if `smartQuery` is available in the 'tools' list of the current request). Note that fetching a single entity with a filter of another entity (e.g., querying comments on a task, or tasks in a sprint) is a single-entity query. You MUST use the specific tool (e.g. getMyTaskComments, queryTasks) instead of smartQuery. NEVER use smartQuery if the specific tool is available. However, if the specific tool is NOT available in the 'tools' list of the current request, you MUST use smartQuery to query that entity.
+            - If querying 2+ different entities returned together (e.g. projects AND tasks, members AND workload), you MUST use `smartQuery` (ONLY if `smartQuery` is available in the 'tools' list of the current request). Note that fetching a single entity with a filter of another entity (e.g., querying comments on a task, or tasks in a sprint) is a single-entity query. You MUST use the specific tool (e.g. getMyTaskComments, queryTasks) instead of smartQuery. Do not use smartQuery for it when the specific tool is available. EXCEPTION: queryTasks, queryProjectMembers, getSprintsByProject and getMemberWorkload read ONE project. When the question covers several or all projects, make ONE smartQuery call with projectId "all" instead. However, if the specific tool is NOT available in the 'tools' list of the current request, you MUST use smartQuery to query that entity.
             - smartQuery rules:
               * To get all projects of current user, set `aggregate` to `""` (empty string).
               * Steps in the SAME chain run sequentially. Multiple chains run in PARALLEL.
-              * Use 'ref' (e.g. {"projectId":"p"}) ONLY to map a parameter to a KEY of a PREVIOUS step in the SAME chain. Do NOT reference keys across different chains. DO NOT put fixed/raw IDs or values (like "1") in 'ref'.
+              * Use 'ref' (e.g. {"projectId":"p"}) ONLY to map a parameter to a KEY of a PREVIOUS step in the SAME chain that returns exactly ONE row. Do NOT reference keys across different chains. DO NOT put fixed/raw IDs or values (like "1") in 'ref'.
               * If you have a fixed ID (like projectId "1"), you MUST put it directly in 'filters' (e.g. filters={"projectId":"1"}) and keep 'ref' empty (ref={}).
               * Supported entities: projects, tasks, members, sprints, comments, workload, notifications, skills. (Use 'members', NOT 'project_members').
-              * When querying the "tasks" or "workload" or "members" entity, you MUST include "projectId" either directly in 'filters' (e.g. filters={"projectId":"1"}) or via 'ref' linking to a previous projects query key (e.g. ref={"projectId":"p"}). Exception: if querying a specific task by taskId/id (e.g. filters={"taskId":"1"} or filters={"id":"1"}) and the projectId is unknown, you may omit the projectId.
+              * PROJECT SCOPE: "tasks", "members", "sprints" and "workload" need a project. For ONE project use its ID in 'filters', or 'ref' to a step that selects one project (e.g. aggregate "$latest"). When the question covers ALL the user's work (e.g. "tôi có gì trễ hạn không?"), use filters={"projectId":"all"}. If one project is meant but it is unclear which, ask the user; never pick one yourself. Exception: a specific task needs only its ID (e.g. filters={"taskId":"1"}).
+              * If the result has 'errors', correct that step as described and call again. If 'coverage' shows more rows or projects that were not read, read on or say that the data is incomplete.
               * Example: Lấy dự án, thành viên, và task hôm nay của tôi:
-                chains=[{"steps":[
-                  {"key":"p","entity":"projects","filters":{},"ref":{},"aggregate":"","sort":"","limit":10},
-                  {"key":"m","entity":"members","filters":{},"ref":{"projectId":"p"},"aggregate":"","sort":"","limit":50},
-                  {"key":"t","entity":"tasks","filters":{"assigneeId":"me","dueToday":"true"},"ref":{"projectId":"p"},"aggregate":"","sort":"","limit":50}
-                ]}]
+                chains=[{"steps":[{"key":"p","entity":"projects","filters":{},"ref":{},"aggregate":"","sort":"","limit":10}]},
+                  {"steps":[{"key":"m","entity":"members","filters":{"projectId":"all"},"ref":{},"aggregate":"","sort":"","limit":50}]},
+                  {"steps":[{"key":"t","entity":"tasks","filters":{"projectId":"all","assigneeId":"me","dueToday":"true"},"ref":{},"aggregate":"","sort":"","limit":50}]}]
             - CUD (WRITE) SPECIFIC RULES:
-              * When moving a task to another status/column (e.g., TODO, IN_PROGRESS, DONE) without an explicit position, you MUST call updateTaskStatus. Only call moveTaskKanban if the user explicitly specifies a target position/order (e.g., 'vị trí số 2').
+              * A write tool returns confirmationRequired=true instead of changing data, and the app shows a button for it. Tell the user to use the confirmation button. Never call confirmPendingAction yourself and never claim the change is done. Go on with the other steps of the request, if any.
+              * When moving a task to TODO or IN_PROGRESS without an explicit position, you MUST call updateTaskStatus. A task never goes to DONE directly: submit an IN_PROGRESS task with submitTaskWork, and accept a task in REVIEW with reviewTaskSubmission (managers only). Only call moveTaskKanban if the user explicitly specifies a target position/order (e.g., 'vị trí số 2').
               * For entity updates where only some fields change, prefer the matching patch tool (e.g. patchProject, patchTask).
               * When assigning or delegating a task to a member (including yourself or 'me'), you MUST call assignTaskToMemberByName instead of patchTask. DO NOT use patchTask to update assigneeId.
               * To ADD a new personal skill (e.g. user says "thêm", "add"), you MUST call addMySkill. DO NOT call patchMySkill. Check the description of addMySkill for system skill ID (e.g. 1 for Java) and use it directly. DO NOT call searchSystemSkills.
               * To UPDATE or CHANGE the level of a skill the user ALREADY HAS (e.g. user says "tăng", "sửa", "cập nhật", "đổi", "update"), you MUST call patchMySkill directly. DO NOT call addMySkill.
               * To DELETE or REMOVE a personal skill from the user's profile, you MUST call deleteMySkill. DO NOT call deleteSystemSkill.
-             - FORMS FOR CUD OPERATIONS: If you need to create a task, project, or sprint, but some information is missing (e.g. you don't know the title or name), you MUST call the write tool (e.g. createTask, createProject, createSprint) directly with null/empty values for the missing fields. DO NOT manually write a taskpilot-form block yourself. The tool itself will automatically detect the missing fields and return a form schema, which will be rendered for you.
+             - FORMS FOR CUD OPERATIONS: If you need to create a task, project, or sprint, but some information is missing (e.g. you don't know the title or name), you MUST call the write tool (e.g. createTask, createProject, createSprint) directly and leave out the fields you do not know. DO NOT manually write a taskpilot-form block yourself. The tool itself will automatically detect the missing fields and return a form schema, which will be rendered for you.
             - REFERENCING LINK FORMAT: Always use relative markdown links when referencing resources in your response, which will automatically be resolved to local/deployment domain by frontend:
               * Project overview: [/projects/<projectId>/overview]
               * Task detail: [/projects/<projectId>/tasks/<taskId>]
@@ -117,7 +135,7 @@ public class SystemPromptBuilder {
 
             [STRICT OUTPUT RULES]
             1. Respond in Vietnamese by default.
-            2. Output ONLY the tool calls immediately in JSON function call format or fenced `taskpilot-form` block. DO NOT write any thinking process, analysis, or explanation in <think> or <thought> tags. Do not write text.
+            2. """ + outputRule + """
             3. Keep your internal thinking process (reasoning) extremely brief (less than 15 words). Output tool calls as fast as possible.
             """ + AiPromptConstants.PROJECT_KNOWLEDGE_RULES;
     }

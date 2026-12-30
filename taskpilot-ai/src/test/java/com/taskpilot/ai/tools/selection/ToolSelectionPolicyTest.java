@@ -61,6 +61,17 @@ class ToolSelectionPolicyTest {
     }
 
     @Test
+    void namingManyToolsInAMessageDoesNotLiftTheLimit() {
+        String message = "Task 5: " + String.join(" ", toolRegistry.keySet());
+
+        for (int limit : List.of(1, 5, ToolSelectionPolicy.DEFAULT_MAX_TOOLS)) {
+            List<String> selected = policy.selectTools(message, toolRegistry, Set.of(ToolScope.TASK), false, false, 1L, limit);
+            // The three essential tools and the numbered task always stay available
+            assertTrue(selected.size() <= Math.max(limit, 4), limit + " -> " + selected);
+        }
+    }
+
+    @Test
     void outlineTitleWithoutDocumentKeywordStillOffersKnowledgeSearch() {
         List<String> tools = policy.selectTools(
                 "cho tôi biết đề cương chi tiết đồ án phát triển hệ thống quản lý dự án tích hợp AI agent",

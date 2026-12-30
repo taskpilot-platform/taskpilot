@@ -1,5 +1,6 @@
 package com.taskpilot.ai.service;
 
+import com.taskpilot.ai.tools.ProviderToolSchemas;
 import com.taskpilot.ai.tools.TaskPilotAiTools;
 import com.taskpilot.ai.tools.ToolExecutionContext;
 import com.taskpilot.ai.tools.selection.ToolSelectionPolicy;
@@ -98,13 +99,13 @@ public class ToolCallingRegistryService {
         register("getSubtasks", Set.of(ToolScope.TASK), List.of("subtask", "task con"), 20, false);
         registerMutation("createTask", Set.of(ToolScope.TASK), List.of("create task", "new task", "tao task", "tạo task", "tao cong viec", "tạo công việc", "them task", "them cong viec"), 60, false);
         registerMutation("createSuccessorTask", Set.of(ToolScope.TASK), List.of("successor", "follow up", "follow-up", "bug tiep theo", "task ke tiep"), 35, false);
-        registerMutation("submitTaskWork", Set.of(ToolScope.TASK), List.of("submit", "nop bai", "nop task", "gui duyet", "submit task"), 45, false);
+        registerMutation("submitTaskWork", Set.of(ToolScope.TASK), List.of("submit", "nop bai", "nop task", "gui duyet", "submit task", "hoan thanh", "xong", "done"), 45, false);
         registerMutation("withdrawTaskSubmission", Set.of(ToolScope.TASK), List.of("withdraw", "rut lai", "huy nop", "rut bai nop"), 40, false);
-        registerMutation("reviewTaskSubmission", Set.of(ToolScope.TASK), List.of("review task", "duyet task", "duyet bai", "self attest", "cham diem task"), 45, false);
+        registerMutation("reviewTaskSubmission", Set.of(ToolScope.TASK), List.of("review task", "duyet task", "duyet bai", "self attest", "cham diem task", "hoan thanh", "xong", "done"), 45, false);
         registerMutation("reopenTask", Set.of(ToolScope.TASK), List.of("reopen", "mo lai", "mo lai task"), 40, false);
         registerMutation("supersedeTaskEvaluation", Set.of(ToolScope.TASK), List.of("supersede", "sua danh gia", "cap nhat danh gia"), 35, false);
         registerMutation("updateTask", Set.of(ToolScope.TASK), List.of("update task", "cap nhat cong viec", "sua task"), 30, false);
-        registerMutation("patchTask", Set.of(ToolScope.TASK, ToolScope.ASSIGNMENT), List.of("update task", "cap nhat cong viec", "sua task", "deadline", "due date", "han chot", "hạn chót", "doi han", "đổi hạn", "reassign", "phan cong lai", "phân công lại", "assign", "giao task", "gan cho", "giao cho", "gán task", "phân công"), 65, false);
+        registerMutation("patchTask", Set.of(ToolScope.TASK, ToolScope.ASSIGNMENT), List.of("han", "update task", "cap nhat cong viec", "sua task", "deadline", "due date", "han chot", "hạn chót", "doi han", "đổi hạn", "reassign", "phan cong lai", "phân công lại", "assign", "giao task", "gan cho", "giao cho", "gán task", "phân công"), 65, false);
         registerMutation("updateTaskStatus", Set.of(ToolScope.TASK), List.of("status", "trang thai", "hoan thanh", "done", "todo", "chuyen", "chuyen trang thai", "chuyen sang"), 40, false);
         registerMutation("deleteTask", Set.of(ToolScope.TASK), List.of("delete task", "xoa task"), 45, false);
         registerMutation("moveTaskKanban", Set.of(ToolScope.TASK, ToolScope.PROJECT), List.of("move", "kanban", "board", "chuyen", "di chuyen", "cot", "chuyen cot"), 20, false);
@@ -150,11 +151,11 @@ public class ToolCallingRegistryService {
         registerMutation("patchMySkill", Set.of(ToolScope.MEMBER), List.of("update skill", "cap nhat skill", "sua skill", "doi level skill", "đổi level skill", "doi level", "doi level ky nang", "tang level", "tang skill", "tang ky nang", "giam level", "giam skill", "giam ky nang", "giam cap", "giam xuong", "nang level", "nang skill", "nang ky nang", "nang cap", "ha level", "ha skill", "ha ky nang", "ha cap"), 45, false);
         registerMutation("deleteMySkill", Set.of(ToolScope.MEMBER), List.of("delete skill", "remove skill", "xoa skill", "xóa kỹ năng", "xoa ky nang"), 30, false);
         registerMutation("updateTaskRequiredSkills", Set.of(ToolScope.TASK, ToolScope.AHP, ToolScope.ASSIGNMENT), List.of("required skill", "ky nang can thiet", "ky nang yeu cau", "kỹ năng yêu cầu", "cap nhat ky nang", "cập nhật kỹ năng"), 60, false);
-        registerMutation("assignTaskToMember", Set.of(ToolScope.ASSIGNMENT, ToolScope.TASK), List.of("assign", "giao", "phan cong"), 65, false);
-        registerMutation("assignTaskToMemberByName", Set.of(ToolScope.ASSIGNMENT, ToolScope.TASK), List.of("assign by name", "giao cho", "phân công cho", "phan cong cho"), 65, false);
+        registerMutation("assignTaskToMember", Set.of(ToolScope.ASSIGNMENT, ToolScope.TASK), List.of("assign", "giao", "phan cong", "gan cho", "gan luon", "lam task"), 65, false);
+        registerMutation("assignTaskToMemberByName", Set.of(ToolScope.ASSIGNMENT, ToolScope.TASK), List.of("assign by name", "giao cho", "phân công cho", "phan cong cho", "gan cho", "gan luon", "lam task"), 65, false);
         register("recommendAssignmentCandidates", Set.of(ToolScope.AHP, ToolScope.ASSIGNMENT, ToolScope.MEMBER), List.of("recommend", "goi y"), 30, false);
         register("recommendTaskAssignmentCandidates", Set.of(ToolScope.TASK, ToolScope.AHP, ToolScope.ASSIGNMENT, ToolScope.MEMBER), List.of("recommend task", "goi y task", "rcm", "nguoi khac", "người khác", "so sanh", "so sánh", "compare", "reassign"), 70, false);
-        registerMutation("recommendAndAssignTask", Set.of(ToolScope.TASK, ToolScope.ASSIGNMENT, ToolScope.AHP, ToolScope.MEMBER), List.of("assign", "giao viec", "phan cong", "phu hop", "best member", "nguoi phu hop"), 50, false);
+        registerMutation("recommendAndAssignTask", Set.of(ToolScope.TASK, ToolScope.ASSIGNMENT, ToolScope.AHP, ToolScope.MEMBER), List.of("assign", "giao viec", "phan cong", "gan luon", "phu hop", "best member", "nguoi phu hop"), 50, false);
         
         // GENERAL / ACTIONS
         registerMutation("confirmPendingAction", Set.of(ToolScope.GENERAL), List.of("confirm", "dong y", "xac nhan"), 40, false);
@@ -193,9 +194,20 @@ public class ToolCallingRegistryService {
     }
 
     public List<String> selectToolNames(String message, int maxTools, boolean expanded) {
+        return selectToolNames(message, maxTools, expanded, List.of());
+    }
+
+    /** @param needed tools this turn depends on, whatever the message is about */
+    public List<String> selectToolNames(String message, int maxTools, boolean expanded, List<String> needed) {
+        String formTool = smartRoutingService.formTool(message);
+        List<String> neededFirst = new java.util.ArrayList<>(needed);
+        if (formTool != null) {
+            neededFirst.addFirst(formTool);
+        }
         String outerMessage = smartRoutingService.stripQuotedPayloads(message);
         Set<ToolScope> activeScopes = smartRoutingService.detectScopes(outerMessage);
-        boolean isWriteIntent = smartRoutingService.isWriteIntent(message);
+        // A form is a command for its own tool only; what the user typed into it must not bring in others
+        boolean isWriteIntent = formTool == null && smartRoutingService.isWriteIntent(message);
 
         return toolSelectionPolicy.selectTools(
                 outerMessage,
@@ -204,7 +216,8 @@ public class ToolCallingRegistryService {
                 isWriteIntent,
                 expanded,
                 null,
-                maxTools
+                maxTools,
+                neededFirst
         );
     }
     
@@ -332,23 +345,34 @@ public class ToolCallingRegistryService {
         Long sessionId = ctx != null ? ctx.sessionId() : null;
 
         try {
+            if (ctx != null && ctx.allowedTools() != null) {
+                if (!ctx.allowedTools().contains(toolName)) {
+                    log.warn("[AI Tools] Tool {} is not allowed in this turn. Allowed tools: {}", toolName, ctx.allowedTools());
+                    throw new IllegalArgumentException("Tool '" + toolName + "' is not available in the current context. You must only call tools that were explicitly provided in the 'tools' parameter. Available tools: " + ctx.allowedTools());
+                }
+            }
+
             String args = request.arguments();
             if (args != null) {
                 String trimmed = args.trim();
                 boolean isJsonObj = trimmed.startsWith("{") && trimmed.endsWith("}");
                 if (!isJsonObj) {
                     log.warn("[AI Tools] Tool {} arguments is not a valid JSON object: '{}'. Overriding with '{}'", toolName, args, "{}");
-                    args = "{}";
-                } else {
-                    try {
-                        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-                        java.util.Map<String, Object> map = mapper.readValue(trimmed, new com.fasterxml.jackson.core.type.TypeReference<java.util.Map<String, Object>>() {});
-                        normalizeToolArguments(toolName, map);
-                        map.values().removeIf(java.util.Objects::isNull);
-                        args = mapper.writeValueAsString(map);
-                    } catch (Exception e) {
-                        log.warn("[AI Tools] Failed to normalize arguments for {}: {}", toolName, e.getMessage());
+                    trimmed = "{}";
+                }
+                try {
+                    com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+                    java.util.Map<String, Object> map = mapper.readValue(trimmed, new com.fasterxml.jackson.core.type.TypeReference<java.util.Map<String, Object>>() {});
+                    normalizeToolArguments(toolName, map);
+                    List<String> missing = missingArguments(toolName, map);
+                    if (!missing.isEmpty()) {
+                        return "Tool execution failed: Missing required argument(s) for " + toolName + ": " + String.join(", ", missing)
+                                + ". Look the value up with a query tool, or ask the user.";
                     }
+                    map.values().removeIf(java.util.Objects::isNull);
+                    args = mapper.writeValueAsString(map);
+                } catch (Exception e) {
+                    log.warn("[AI Tools] Failed to normalize arguments for {}: {}", toolName, e.getMessage());
                 }
 
                 request = dev.langchain4j.agent.tool.ToolExecutionRequest.builder()
@@ -359,13 +383,6 @@ public class ToolCallingRegistryService {
             }
 
             final String finalArgs = request.arguments() != null ? request.arguments() : "";
-
-            if (ctx != null && ctx.allowedTools() != null && !ctx.allowedTools().isEmpty()) {
-                if (!ctx.allowedTools().contains(toolName)) {
-                    log.warn("[AI Tools] Tool {} is not allowed in this turn. Allowed tools: {}", toolName, ctx.allowedTools());
-                    throw new IllegalArgumentException("Tool '" + toolName + "' is not available in the current context. You must only call tools that were explicitly provided in the 'tools' parameter. Available tools: " + ctx.allowedTools());
-                }
-            }
 
             AiToolResultCache.Key cacheKey = null;
             if (accessPolicy != null) {
@@ -404,6 +421,16 @@ public class ToolCallingRegistryService {
             log.error("[AI Tools] Tool execution failed for {}: {}", toolName, ex.getMessage(), ex);
             return "Tool execution failed: " + ex.getMessage();
         }
+    }
+
+    /** Required arguments the model left out. A null is only an answer where the tool gives it a meaning. */
+    private List<String> missingArguments(String toolName, Map<String, Object> args) {
+        return toolSpecificationsByName(toolName).stream()
+                .filter(specification -> specification.parameters() != null)
+                .flatMap(specification -> specification.parameters().required().stream())
+                .filter(name -> !args.containsKey(name)
+                        || (args.get(name) == null && !ProviderToolSchemas.nullHasMeaning(toolName, name)))
+                .toList();
     }
 
     private static final com.fasterxml.jackson.databind.ObjectMapper COMPACT_MAPPER = com.fasterxml.jackson.databind.json.JsonMapper.builder()

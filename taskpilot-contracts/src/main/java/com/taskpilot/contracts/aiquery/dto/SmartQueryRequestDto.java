@@ -58,6 +58,7 @@ public class SmartQueryRequestDto {
         private String aggregate;
         private String sort;
         private Integer limit;
+        private Integer offset;
 
         public QueryStep() {}
 
@@ -98,5 +99,9 @@ public class SmartQueryRequestDto {
         public Integer limit() { return limit; }
         public Integer getLimit() { return limit; }
         public void setLimit(Integer limit) { this.limit = limit; }
+
+        public Integer offset() { return offset; }
+        public Integer getOffset() { return offset; }
+        public void setOffset(Integer offset) { this.offset = offset; }
     }
 }

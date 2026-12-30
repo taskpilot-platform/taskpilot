@@ -65,6 +65,7 @@ public final class ToolExecutionContext {
         return ctx == null ? "" : ctx.userInput();
     }
 
+    /** allowedTools: the tools offered to the model in this round; null when no model is involved. */
     public record Context(Long userId, Long sessionId, String userInput, java.util.Collection<String> allowedTools, CurrentActor actor) {
         public Context(Long userId, Long sessionId, String userInput, java.util.Collection<String> allowedTools, CurrentActor actor) {
             // Flexible Constructor Body: pre-assignment validation and sanitization
@@ -74,7 +75,7 @@ public final class ToolExecutionContext {
             this.userId = userId;
             this.sessionId = sessionId;
             this.userInput = userInput;
-            this.allowedTools = allowedTools != null ? allowedTools : java.util.Collections.emptySet();
+            this.allowedTools = allowedTools;
             this.actor = actor;
         }
 
@@ -83,7 +84,7 @@ public final class ToolExecutionContext {
         }
 
         public Context(Long userId, Long sessionId, String userInput) {
-            this(userId, sessionId, userInput, java.util.Collections.emptySet(), null);
+            this(userId, sessionId, userInput, null, null);
         }
     }
 }

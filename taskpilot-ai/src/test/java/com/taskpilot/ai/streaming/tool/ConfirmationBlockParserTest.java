@@ -54,6 +54,30 @@ class ConfirmationBlockParserTest {
         assertEquals("Bổ sung skill để phân công Task 75", form.get().get("title"));
     }
 
+    private static Map<String, Object> proposal(String actionId, Map<String, Object> arguments) {
+        return Map.of("confirmation", Map.of("actionId", actionId, "toolName", "patchTask", "arguments", arguments));
+    }
+
+    @Test
+    void differentChangesToOneTaskKeepTheirOwnCards() {
+        String result = parser.appendTaskPilotBlocks("", List.of(
+                proposal("act-1", Map.of("taskId", 65, "patchData", Map.of("dueDate", "2027-01-08"))),
+                proposal("act-2", Map.of("taskId", 65, "patchData", Map.of("priority", "HIGH")))));
+
+        assertTrue(result.contains("act-1"));
+        assertTrue(result.contains("act-2"));
+    }
+
+    @Test
+    void theSameChangeProposedAgainKeepsTheLatestCard() {
+        String result = parser.appendTaskPilotBlocks("", List.of(
+                proposal("act-1", Map.of("taskId", 65, "patchData", Map.of("a", 1, "b", 2), "requestId", "r1", "expectedTaskVersion", 3)),
+                proposal("act-2", Map.of("patchData", Map.of("b", 2, "a", 1), "taskId", 65, "requestId", "r2", "expectedTaskVersion", 4))));
+
+        assertFalse(result.contains("act-1"));
+        assertTrue(result.contains("act-2"));
+    }
+
     @Test
     void testAppendTaskPilotBlocks() {
         Map<String, Object> confirmation = Map.of(

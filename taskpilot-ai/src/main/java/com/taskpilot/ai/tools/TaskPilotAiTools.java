@@ -184,12 +184,12 @@ public class TaskPilotAiTools {
 
     @Tool("Search for projects the current user participates in. All filters are optional (can be null/empty). Supports keyword search and sorting.")
     public Object queryProjects(
-            @P("Optional. Status to filter by (e.g. PLANNING, ACTIVE, COMPLETED, ARCHIVED). Use null/empty to get all statuses.") String status,
-            @P("Optional. Role of the user in the project (e.g. MANAGER, MEMBER). Use null/empty to get all roles.") String role,
-            @P("Optional. Search keyword for project name or description") String searchTerm,
-            @P("Optional. Field to sort by: 'name', 'startDate', 'endDate', 'status' (default 'name')") String sortBy,
-            @P("Optional. Sort direction: 'ASC' or 'DESC' (default 'ASC')") String sortDirection,
-            @P("Optional. Maximum number of projects to return (default 10, max 20)") Integer limit) {
+            @P(value = "Optional. Status to filter by (e.g. PLANNING, ACTIVE, COMPLETED, ARCHIVED). Use null/empty to get all statuses.", required = false) String status,
+            @P(value = "Optional. Role of the user in the project (e.g. MANAGER, MEMBER). Use null/empty to get all roles.", required = false) String role,
+            @P(value = "Optional. Search keyword for project name or description", required = false) String searchTerm,
+            @P(value = "Optional. Field to sort by: 'name', 'startDate', 'endDate', 'status' (default 'name')", required = false) String sortBy,
+            @P(value = "Optional. Sort direction: 'ASC' or 'DESC' (default 'ASC')", required = false) String sortDirection,
+            @P(value = "Optional. Maximum number of projects to return (default 10, max 20)", required = false) Integer limit) {
         return projectAiTools.queryProjects(status, role, searchTerm, sortBy, sortDirection, limit);
     }
 
@@ -206,11 +206,11 @@ public class TaskPilotAiTools {
     @Tool("Search and list members in a specific project. All filters except projectId are optional. Supports sorting.")
     public Object queryProjectMembers(
             @P("The ID of the project") String projectId,
-            @P("Optional. Role to filter by (e.g. MANAGER, MEMBER). Can be null/empty.") String role,
-            @P("Optional. Search keyword for member name") String searchTerm,
-            @P("Optional. Field to sort by: 'fullName', 'role' (default 'fullName')") String sortBy,
-            @P("Optional. Sort direction: 'ASC' or 'DESC' (default 'ASC')") String sortDirection,
-            @P("Optional. Maximum number of members to return (default 10, max 20)") Integer limit) {
+            @P(value = "Optional. Role to filter by (e.g. MANAGER, MEMBER). Can be null/empty.", required = false) String role,
+            @P(value = "Optional. Search keyword for member name", required = false) String searchTerm,
+            @P(value = "Optional. Field to sort by: 'fullName', 'role' (default 'fullName')", required = false) String sortBy,
+            @P(value = "Optional. Sort direction: 'ASC' or 'DESC' (default 'ASC')", required = false) String sortDirection,
+            @P(value = "Optional. Maximum number of members to return (default 10, max 20)", required = false) Integer limit) {
         return ahpAssignmentAiTools.queryProjectMembers(projectId, role, searchTerm, sortBy, sortDirection, limit);
     }
 
@@ -231,14 +231,14 @@ public class TaskPilotAiTools {
 
     @Tool("Search the global system skill directory by keyword (use empty string to list default active skills).")
     public List<SkillDto> searchSystemSkills(
-            @P("Skill search keyword. Use empty string to list common active skills.") String keyword) {
+            @P(value = "Optional. Skill search keyword. Leave it out to list common active skills.", required = false) String keyword) {
         return skillAiTools.searchSystemSkills(keyword);
     }
 
     @Tool("Create a new system skill in the shared skill directory. Requires confirmation.")
     public Object createSystemSkill(
             @P("Skill name") String name,
-            @P("Optional skill description") String description) {
+            @P(value = "Optional skill description", required = false) String description) {
         return skillAiTools.createSystemSkill(name, description);
     }
 
@@ -246,7 +246,7 @@ public class TaskPilotAiTools {
     public Object patchSystemSkill(
             @P("The ID of the skill") Long skillId,
             @P("Map containing only changed fields") Object patchData,
-            @P("Optional reason for the change") String reason) {
+            @P(value = "Optional reason for the change", required = false) String reason) {
         return skillAiTools.patchSystemSkill(skillId, patchData, reason);
     }
 
@@ -271,7 +271,7 @@ public class TaskPilotAiTools {
     public Object patchMySkill(
             @P("The ID of the skill (e.g. 1 for Java)") Long skillId,
             @P("Map containing only changed fields") Object patchData,
-            @P("Optional reason for the change") String reason) {
+            @P(value = "Optional reason for the change", required = false) String reason) {
         return skillAiTools.patchMySkill(skillId, patchData, reason);
     }
 
@@ -282,8 +282,8 @@ public class TaskPilotAiTools {
 
     @Tool("List notifications for the current user. Set unreadOnly=true to get unread notifications only.")
     public String getMyNotifications(
-            @P("Return only unread notifications when true") Boolean unreadOnly,
-            @P("Maximum number of notifications to return, between 1 and 50") Integer limit) {
+            @P(value = "Optional. Return only unread notifications when true", required = false) Boolean unreadOnly,
+            @P(value = "Optional. Maximum number of notifications to return (default 20, max 50)", required = false) Integer limit) {
         return notificationAiTools.getMyNotifications(unreadOnly, limit);
     }
 
@@ -306,7 +306,7 @@ public class TaskPilotAiTools {
     public Object assignTaskToMember(
             @P("The ID of the task") String taskId,
             @P("The ID of the member") String memberId,
-            @P("Reason for the assignment") String reason,
+            @P(value = "Optional. Reason for the assignment", required = false) String reason,
             @P("The task version observed by caller (required)") Long expectedTaskVersion) {
         return ahpAssignmentAiTools.assignTaskToMember(taskId, memberId, reason, expectedTaskVersion);
     }
@@ -315,7 +315,7 @@ public class TaskPilotAiTools {
     public Object assignTaskToMemberByName(
             @P("The ID of the task") String taskId,
             @P("Full or partial member name, e.g. Julia Design") String memberName,
-            @P("Reason for the assignment") String reason,
+            @P(value = "Optional. Reason for the assignment", required = false) String reason,
             @P("The task version observed by caller (required)") Long expectedTaskVersion) {
         return ahpAssignmentAiTools.assignTaskToMemberByName(taskId, memberName, reason, expectedTaskVersion);
     }
@@ -323,10 +323,10 @@ public class TaskPilotAiTools {
     @Tool("Recommend the top candidate and assign the task to them in a single write operation. Requires expectedTaskVersion and confirmation.")
     public Object recommendAndAssignTask(
             @P("The ID of the task to assign") String taskId,
-            @P("Optional project ID. If omitted, it is read from task details") String projectId,
-            @P("Optional comma-separated required skill names. If omitted, task required skills are used") String skills,
-            @P("Optional task difficulty 1-10. If omitted, task difficulty is used. Note: send as string like '5'") String difficulty,
-            @P("Reason to store with the assignment") String reason,
+            @P(value = "Optional project ID. If omitted, it is read from task details", required = false) String projectId,
+            @P(value = "Optional comma-separated required skill names. If omitted, task required skills are used", required = false) String skills,
+            @P(value = "Optional task difficulty 1-10. If omitted, task difficulty is used. Note: send as string like '5'", required = false) String difficulty,
+            @P(value = "Optional. Reason to store with the assignment", required = false) String reason,
             @P("The task version observed by caller (required)") Long expectedTaskVersion) {
         return ahpAssignmentAiTools.recommendAndAssignTask(taskId, projectId, skills, difficulty, reason, expectedTaskVersion);
     }
@@ -339,7 +339,7 @@ public class TaskPilotAiTools {
         return taskAiTools.updateTaskRequiredSkills(taskId, skills, expectedTaskVersion);
     }
 
-    @Tool("Confirm and execute a pending write action by its unique action ID.")
+    @Tool("Executes nothing: a pending action only runs when the user presses its confirmation button. Never call this for an action you have just proposed.")
     public Object confirmPendingAction(@P("Pending action ID returned by a confirmationRequired tool result") String actionId) {
         return systemAiTools.confirmPendingAction(actionId);
     }
@@ -356,27 +356,27 @@ public class TaskPilotAiTools {
     @Tool("Recommend ranked candidates for a project based on skills and difficulty (1-10, default is 5). Read-only.")
     public AutoAssignmentResponse recommendAssignmentCandidates(
             @P("The project ID") String projectId,
-            @P("Comma-separated list of required skill names") String skills,
-            @P("Task difficulty 1-10. Note: send as string like '5'") String difficulty) {
+            @P(value = "Optional. Comma-separated list of required skill names", required = false) String skills,
+            @P(value = "Optional. Task difficulty 1-10. Note: send as string like '5'", required = false) String difficulty) {
         return ahpAssignmentAiTools.recommendAssignmentCandidates(projectId, skills, difficulty);
     }
 
     @Tool("Recommend and compare candidates specifically for a task ID, reading its metrics automatically. Supports filters. Read-only.")
     public AutoAssignmentResponse recommendTaskAssignmentCandidates(
             @P("The ID of the task") String taskId,
-            @P("Optional comma-separated required skill names or IDs. Use this when the task is missing skills and the user provided them in a form.") String skills,
-            @P("Optional task difficulty 1-10. If omitted, task difficulty is used. Note: send as string like '5'") String difficulty,
-            @P("Optional comma-separated member names to compare/include, e.g. 'Julia Design, Evan Ops'") String includeMemberNames,
-            @P("Optional comma-separated member/user IDs to compare/include, e.g. '10,5'") String includeMemberIds,
-            @P("Optional comma-separated member names to exclude") String excludeMemberNames,
-            @P("Optional comma-separated member/user IDs to exclude") String excludeMemberIds,
-            @P("Set true to exclude the task's current assignee") String excludeCurrentAssignee) {
+            @P(value = "Optional comma-separated required skill names or IDs. Use this when the task is missing skills and the user provided them in a form.", required = false) String skills,
+            @P(value = "Optional task difficulty 1-10. If omitted, task difficulty is used. Note: send as string like '5'", required = false) String difficulty,
+            @P(value = "Optional comma-separated member names to compare/include, e.g. 'Julia Design, Evan Ops'", required = false) String includeMemberNames,
+            @P(value = "Optional comma-separated member/user IDs to compare/include, e.g. '10,5'", required = false) String includeMemberIds,
+            @P(value = "Optional comma-separated member names to exclude", required = false) String excludeMemberNames,
+            @P(value = "Optional comma-separated member/user IDs to exclude", required = false) String excludeMemberIds,
+            @P(value = "Optional. Set true to exclude the task's current assignee", required = false) String excludeCurrentAssignee) {
         return ahpAssignmentAiTools.recommendTaskAssignmentCandidates(taskId, skills, difficulty, includeMemberNames, includeMemberIds, excludeMemberNames, excludeMemberIds, excludeCurrentAssignee);
     }
 
     @Tool("Fetch projects due soon within a number-of-days window (daysAhead, default is 7).")
     public String getUpcomingProjects(
-            @P("Number of days ahead to check (default 7). Note: send as string like '7'") String daysAhead) {
+            @P(value = "Optional. Number of days ahead to check (default 7). Note: send as string like '7'", required = false) String daysAhead) {
         return projectAiTools.getUpcomingProjects(daysAhead);
     }
 
@@ -389,16 +389,16 @@ public class TaskPilotAiTools {
 
     @Tool("Search, query, and filter tasks in a project. All filters except projectId are optional (can be null/empty). Supports keyword search and sorting.")
     public Object queryTasks(
-            @P("The ID of the project") String projectId,
-            @P("Optional. Filter by assignee ID. Can be null/empty.") String assigneeId,
-            @P("Optional. Filter by status (TODO, IN_PROGRESS, REVIEW, DONE). Can be null/empty.") String status,
-            @P("Optional. Set to true to find overdue tasks (dueDate < today). Can be null/empty.") Boolean isOverdue,
-            @P("Optional. Set to true to find tasks with dueDate = today. Can be null/empty.") Boolean dueToday,
-            @P("Optional. Set to true to find tasks that have NO assignee. Can be null/empty.") Boolean unassignedOnly,
-            @P("Optional. Search keyword for task title or description. Can be null/empty.") String searchTerm,
-            @P("Optional. Field to sort by: 'title', 'dueDate', 'priority', 'difficultyLevel' (default 'title')") String sortBy,
-            @P("Optional. Sort direction: 'ASC' or 'DESC' (default 'ASC')") String sortDirection,
-            @P("Optional. Maximum number of results to return (default 10, max 50).") Integer limit) {
+            @P("The numeric ID of ONE project. For the tasks of every project use smartQuery with projectId \"all\".") String projectId,
+            @P(value = "Optional. Numeric member ID, or \"me\" for the current user.", required = false) String assigneeId,
+            @P(value = "Optional. Filter by status (TODO, IN_PROGRESS, REVIEW, DONE). Can be null/empty.", required = false) String status,
+            @P(value = "Optional. Set to true to find overdue tasks (dueDate < today). Can be null/empty.", required = false) Boolean isOverdue,
+            @P(value = "Optional. Set to true to find tasks with dueDate = today. Can be null/empty.", required = false) Boolean dueToday,
+            @P(value = "Optional. Set to true to find tasks that have NO assignee. Can be null/empty.", required = false) Boolean unassignedOnly,
+            @P(value = "Optional. Search keyword for task title or description. Can be null/empty.", required = false) String searchTerm,
+            @P(value = "Optional. Field to sort by: 'title', 'dueDate', 'priority', 'difficultyLevel' (default 'title')", required = false) String sortBy,
+            @P(value = "Optional. Sort direction: 'ASC' or 'DESC' (default 'ASC')", required = false) String sortDirection,
+            @P(value = "Optional. Maximum number of results to return (default 10, max 50).", required = false) Integer limit) {
         return taskAiTools.queryTasks(projectId, assigneeId, status, isOverdue, dueToday, unassignedOnly, searchTerm, sortBy, sortDirection, limit);
     }
 
@@ -410,16 +410,16 @@ public class TaskPilotAiTools {
     @Tool("Fetch comments made on a specific task by task ID.")
     public String getTaskComments(
             @P("The ID of the task") Long taskId,
-            @P("Optional. Maximum number of comments to return. Default 10, max 30.") Integer limit) {
+            @P(value = "Optional. Maximum number of comments to return. Default 10, max 30.", required = false) Integer limit) {
         return commentAiTools.getTaskComments(taskId, limit);
     }
 
     @Tool("Fetch comments authored by or mentioning the current user, across projects/tasks. Set mentionedMe=true for mentions.")
     public String getMyTaskComments(
-            @P("Optional project ID filter") Long projectId,
-            @P("Optional task ID filter") Long taskId,
-            @P("True when the user asks for comments mentioning them") Boolean mentionedMe,
-            @P("Maximum number of comments to return, between 1 and 50") Integer limit) {
+            @P(value = "Optional project ID filter", required = false) Long projectId,
+            @P(value = "Optional task ID filter", required = false) Long taskId,
+            @P(value = "Optional. True when the user asks for comments mentioning them", required = false) Boolean mentionedMe,
+            @P(value = "Optional. Maximum number of comments to return (default 20, max 50)", required = false) Integer limit) {
         return commentAiTools.getMyTaskComments(projectId, taskId, mentionedMe, limit);
     }
 
@@ -427,8 +427,8 @@ public class TaskPilotAiTools {
     public Object createTaskComment(
             @P("The ID of the task") Long taskId,
             @P("Comment content") String content,
-            @P("Optional parent comment ID when replying") Long parentCommentId,
-            @P("Optional mentioned user IDs") List<Long> mentionedUserIds) {
+            @P(value = "Optional parent comment ID when replying", required = false) Long parentCommentId,
+            @P(value = "Optional mentioned user IDs", required = false) List<Long> mentionedUserIds) {
         return commentAiTools.createTaskComment(taskId, content, parentCommentId, mentionedUserIds);
     }
 
@@ -437,22 +437,22 @@ public class TaskPilotAiTools {
             @P("The ID of the task") Long taskId,
             @P("The ID of the comment") Long commentId,
             @P("Updated comment content") String content,
-            @P("Optional mentioned user IDs") List<Long> mentionedUserIds) {
+            @P(value = "Optional mentioned user IDs", required = false) List<Long> mentionedUserIds) {
         return commentAiTools.updateTaskComment(taskId, commentId, content, mentionedUserIds);
     }
 
     @Tool("Partially update a task comment. Send patchData map containing changed fields (content, mentionedUserIds). Requires confirmation.")
     public Object patchTaskComment(
-            @Nullable @P("Optional. The ID of the task. If not provided, the system will resolve it automatically.") Long taskId,
+            @Nullable @P(value = "Optional. The ID of the task. If not provided, the system will resolve it automatically.", required = false) Long taskId,
             @P("The ID of the comment to patch") Long commentId,
             @P("Map containing only changed fields") Object patchData,
-            @P("Optional reason for the change") String reason) {
+            @P(value = "Optional reason for the change", required = false) String reason) {
         return commentAiTools.patchTaskComment(taskId, commentId, patchData, reason);
     }
 
     @Tool("Delete a comment from a task. Requires confirmation.")
     public Object deleteTaskComment(
-            @Nullable @P("Optional. The ID of the task. If not provided, the system will resolve it automatically.") Long taskId,
+            @Nullable @P(value = "Optional. The ID of the task. If not provided, the system will resolve it automatically.", required = false) Long taskId,
             @P("The ID of the comment") Long commentId) {
         return commentAiTools.deleteTaskComment(taskId, commentId);
     }
@@ -468,17 +468,17 @@ public class TaskPilotAiTools {
     @Tool("Update multiple fields of a task. Omit unchanged parameters. Requires expectedTaskVersion and confirmation.")
     public Object updateTask(
             @P("The ID of the task") Long taskId,
-            @P("Optional title") String title,
-            @P("Optional description") String description,
-            @P("Optional status (TODO, IN_PROGRESS)") String status,
-            @P("Optional priority (LOW, MEDIUM, HIGH, URGENT)") String priority,
-            @P("Optional kanban position") Float position,
-            @P("Optional full replacement label ID list") List<Long> labelIds,
-            @P("Optional difficulty 1-10. Note: send as string like '5'") String difficultyLevel,
-            @P("Optional full replacement required skill ID list") List<Long> requiredSkillIds,
-            @P("Optional assignee user ID") Long assigneeId,
-            @P("Optional start date as ISO-8601 instant or YYYY-MM-DD") String startDate,
-            @P("Optional due date as ISO-8601 instant or YYYY-MM-DD") String dueDate,
+            @P(value = "Optional title", required = false) String title,
+            @P(value = "Optional description", required = false) String description,
+            @P(value = "Optional status (TODO, IN_PROGRESS)", required = false) String status,
+            @P(value = "Optional priority (LOW, MEDIUM, HIGH, URGENT)", required = false) String priority,
+            @P(value = "Optional kanban position", required = false) Float position,
+            @P(value = "Optional full replacement label ID list", required = false) List<Long> labelIds,
+            @P(value = "Optional difficulty 1-10. Note: send as string like '5'", required = false) String difficultyLevel,
+            @P(value = "Optional full replacement required skill ID list", required = false) List<Long> requiredSkillIds,
+            @P(value = "Optional assignee user ID", required = false) Long assigneeId,
+            @P(value = "Optional start date as ISO-8601 instant or YYYY-MM-DD", required = false) String startDate,
+            @P(value = "Optional due date as ISO-8601 instant or YYYY-MM-DD", required = false) String dueDate,
             @P("The task version observed by caller (required)") Long expectedTaskVersion) {
         return taskAiTools.updateTask(taskId, title, description, status, priority, position, labelIds,
                 difficultyLevel, requiredSkillIds, assigneeId, startDate, dueDate, expectedTaskVersion);
@@ -489,7 +489,7 @@ public class TaskPilotAiTools {
             @P("The ID of the task") Long taskId,
             @P("Map containing only changed fields; explicit null clears nullable fields") Object patchData,
             @P("The task version observed by caller (required)") Long expectedTaskVersion,
-            @P("Optional reason for the change") String reason) {
+            @P(value = "Optional reason for the change", required = false) String reason) {
         return taskAiTools.patchTask(taskId, patchData, expectedTaskVersion, reason);
     }
 
@@ -514,7 +514,7 @@ public class TaskPilotAiTools {
             @P("The ID of the task") Long taskId,
             @P("The task version observed by caller (required)") Long expectedTaskVersion,
             @P("Summary of completed work and verification") String summary,
-            @P("Optional list of same-project file IDs as evidence") Object evidenceProjectFileIds) {
+            @P(value = "Optional list of same-project file IDs as evidence", required = false) List<Long> evidenceProjectFileIds) {
         return taskAiTools.submitTaskWork(taskId, expectedTaskVersion, summary, evidenceProjectFileIds);
     }
 
@@ -523,7 +523,7 @@ public class TaskPilotAiTools {
             @P("The ID of the task") Long taskId,
             @P("The ID of the current pending submission") Long submissionId,
             @P("The task version observed by caller (required)") Long expectedTaskVersion,
-            @P("Optional reason for withdrawal") String reason) {
+            @P(value = "Optional reason for withdrawal", required = false) String reason) {
         return taskAiTools.withdrawTaskSubmission(taskId, submissionId, expectedTaskVersion, reason);
     }
 
@@ -533,9 +533,9 @@ public class TaskPilotAiTools {
             @P("The ID of the current pending submission") Long submissionId,
             @P("The task version observed by caller (required)") Long expectedTaskVersion,
             @P("Review decision: ACCEPT, RETURN, or SELF_ATTEST") String decision,
-            @P("Quality rating 1-5 (required for ACCEPT, forbidden for RETURN and SELF_ATTEST)") Integer qualityRating,
+            @P(value = "Optional. Quality rating 1-5: required for ACCEPT, leave it out for RETURN and SELF_ATTEST", required = false) Integer qualityRating,
             @P("Feedback / rationale / reason (required)") String feedback,
-            @P("Anchor and evidence summary (required for ACCEPT)") String evidenceSummary) {
+            @P(value = "Optional. Anchor and evidence summary: required for ACCEPT", required = false) String evidenceSummary) {
         return taskAiTools.reviewTaskSubmission(taskId, submissionId, expectedTaskVersion, decision,
                 qualityRating, feedback, evidenceSummary);
     }
@@ -565,14 +565,14 @@ public class TaskPilotAiTools {
     @Tool("Create a linked follow-up/successor task for a completed or closed-sprint task without mutating historical records. Requires confirmation.")
     public Object createSuccessorTask(
             @P("The source task ID to create a follow-up successor for") Long sourceTaskId,
-            @P("Optional title for the follow-up task") String title,
-            @P("Optional description for the follow-up task") String description,
-            @P("Optional priority (LOW, MEDIUM, HIGH, URGENT)") String priority,
-            @P("Optional writable target sprint ID (null for backlog)") Long sprintId,
-            @P("Optional difficulty 1-10") Integer difficultyLevel,
-            @P("Optional assignee user ID") Long assigneeId,
-            @P("Optional start date (YYYY-MM-DD or ISO-8601)") String startDate,
-            @P("Optional due date (YYYY-MM-DD or ISO-8601)") String dueDate) {
+            @P(value = "Optional title for the follow-up task", required = false) String title,
+            @P(value = "Optional description for the follow-up task", required = false) String description,
+            @P(value = "Optional priority (LOW, MEDIUM, HIGH, URGENT)", required = false) String priority,
+            @P(value = "Optional writable target sprint ID (null for backlog)", required = false) Long sprintId,
+            @P(value = "Optional difficulty 1-10", required = false) Integer difficultyLevel,
+            @P(value = "Optional assignee user ID", required = false) Long assigneeId,
+            @P(value = "Optional start date (YYYY-MM-DD or ISO-8601)", required = false) String startDate,
+            @P(value = "Optional due date (YYYY-MM-DD or ISO-8601)", required = false) String dueDate) {
         return taskAiTools.createSuccessorTask(sourceTaskId, title, description, priority, sprintId,
                 difficultyLevel, assigneeId, startDate, dueDate);
     }
@@ -580,8 +580,8 @@ public class TaskPilotAiTools {
     @Tool("Fetch all sprints belonging to a project. Supports optional status filter.")
     public Object getSprintsByProject(
             @P("The ID of the project") String projectId,
-            @P("Optional. Filter sprints by status (e.g. ACTIVE, PLANNING, COMPLETED)") String status,
-            @P("Optional. Maximum number of results to return. Default 10, max 30.") Integer limit) {
+            @P(value = "Optional. Filter sprints by status (e.g. ACTIVE, PLANNING, COMPLETED)", required = false) String status,
+            @P(value = "Optional. Maximum number of results to return. Default 10, max 30.", required = false) Integer limit) {
         return sprintAiTools.getSprintsByProject(projectId, status, limit);
     }
 
@@ -589,7 +589,7 @@ public class TaskPilotAiTools {
     public Object createProjectLabel(
             @P("The ID of the project") Long projectId,
             @P("Label name") String name,
-            @P("Optional hex color, e.g. #6366F1") String color) {
+            @P(value = "Optional hex color, e.g. #6366F1", required = false) String color) {
         return projectAiTools.createProjectLabel(projectId, name, color);
     }
 
@@ -602,23 +602,23 @@ public class TaskPilotAiTools {
 
     @Tool("Create a new project. Supports optional description, startDate, endDate. Requires confirmation.")
     public Object createProject(
-            @P("Name of the project. If missing or not specified, you MUST still call this tool with a null/empty name; it will automatically return the form.") String projectName,
-            @P("Optional description of the project") String description,
-            @P("Optional start date in YYYY-MM-DD format") String startDate,
-            @P("Optional end date in YYYY-MM-DD format") String endDate) {
+            @P(value = "Name of the project. If the user has not given one, still call this tool without it: it returns a form to fill in.", required = false) String projectName,
+            @P(value = "Optional description of the project", required = false) String description,
+            @P(value = "Optional start date in YYYY-MM-DD format", required = false) String startDate,
+            @P(value = "Optional end date in YYYY-MM-DD format", required = false) String endDate) {
         return projectAiTools.createProject(projectName, description, startDate, endDate);
     }
 
     @Tool("Update multiple fields of an existing project. Omit unchanged parameters. Requires confirmation.")
     public Object updateProject(
             @P("The ID of the project to update") Long projectId,
-            @P("Optional name of the project") String name,
-            @P("Optional description") String description,
-            @P("Optional status (ACTIVE, COMPLETED, ARCHIVED)") String status,
-            @P("Optional heuristic mode (BALANCED, SKILL_FIT_ONLY, WORKLOAD_ONLY)") String heuristicMode,
-            @P("Optional workflow mode (STANDARD, SCRUM, KANBAN)") String workflowMode,
-            @P("Optional start date in YYYY-MM-DD format") String startDate,
-            @P("Optional end date in YYYY-MM-DD format") String endDate) {
+            @P(value = "Optional name of the project", required = false) String name,
+            @P(value = "Optional description", required = false) String description,
+            @P(value = "Optional status (ACTIVE, COMPLETED, ARCHIVED)", required = false) String status,
+            @P(value = "Optional heuristic mode (BALANCED, SKILL_FIT_ONLY, WORKLOAD_ONLY)", required = false) String heuristicMode,
+            @P(value = "Optional workflow mode (STANDARD, SCRUM, KANBAN)", required = false) String workflowMode,
+            @P(value = "Optional start date in YYYY-MM-DD format", required = false) String startDate,
+            @P(value = "Optional end date in YYYY-MM-DD format", required = false) String endDate) {
         return projectAiTools.updateProject(projectId, name, description, status, heuristicMode, workflowMode, startDate, endDate);
     }
 
@@ -626,7 +626,7 @@ public class TaskPilotAiTools {
     public Object patchProject(
             @P("The ID of the project to update") Long projectId,
             @P("Map containing only changed fields") Object patchData,
-            @P("Optional reason for the change") String reason) {
+            @P(value = "Optional reason for the change", required = false) String reason) {
         return projectAiTools.patchProject(projectId, patchData, reason);
     }
 
@@ -676,42 +676,42 @@ public class TaskPilotAiTools {
             Requires confirmation.
             """)
     public Object createTask(
-            @P("Optional: The project ID. If creating a subtask and project ID is not explicitly given, you should resolve it or default it based on the parent task.") Object projectId,
-            @P("Title of the task. If missing or not specified, you MUST still call this tool with a null/empty title; it will automatically return the form.") String title,
-            @P("Priority: LOW, MEDIUM, HIGH, or URGENT. Default to MEDIUM if not specified.") String priority,
-            @P("Optional description") String description,
-            @P("Optional sprint ID to place the task in") Object sprintId,
-            @P("Optional task difficulty 1-10. Send as string e.g. '5'") String difficultyLevel,
-            @P("Optional label ID list") Object labelIds,
-            @P("Optional required skill ID list") Object requiredSkillIds,
-            @P("Optional assignee user ID. IMPORTANT: Leave NULL unless explicitly requested by user. Do NOT guess or invent IDs.") Object assigneeId,
-            @P("Optional start date as ISO-8601 or YYYY-MM-DD") String startDate,
-            @P("Optional due date as ISO-8601 or YYYY-MM-DD") String dueDate,
-            @P("Optional parent task ID if this is a subtask") Object parentId) {
+            @P(value = "Optional. The project ID. Resolve it with queryProjects when the user names a project. Leave it out for a subtask: the project of the parent task is used.", required = false) Long projectId,
+            @P(value = "Title of the task. If the user has not given one, still call this tool without it: it returns a form to fill in.", required = false) String title,
+            @P(value = "Optional. Priority: LOW, MEDIUM, HIGH, or URGENT (default MEDIUM)", required = false) String priority,
+            @P(value = "Optional description", required = false) String description,
+            @P(value = "Optional sprint ID to place the task in", required = false) Long sprintId,
+            @P(value = "Optional task difficulty 1-10. Send as string e.g. '5'", required = false) String difficultyLevel,
+            @P(value = "Optional label ID list", required = false) List<Long> labelIds,
+            @P(value = "Optional required skill ID list", required = false) List<Long> requiredSkillIds,
+            @P(value = "Optional assignee user ID. Leave it out unless the user explicitly asked for an assignee. Do NOT guess or invent IDs.", required = false) Long assigneeId,
+            @P(value = "Optional start date as ISO-8601 or YYYY-MM-DD", required = false) String startDate,
+            @P(value = "Optional due date as ISO-8601 or YYYY-MM-DD", required = false) String dueDate,
+            @P(value = "Optional parent task ID if this is a subtask", required = false) Long parentId) {
         return taskAiTools.createTask(projectId, title, priority, description, sprintId, difficultyLevel, labelIds, requiredSkillIds, assigneeId, startDate, dueDate, parentId);
     }
 
     @Tool("Fetch the sprint backlog of a project (unscheduled tasks and sprints).")
     public Object getSprintBacklog(
-            @P("The ID of the project") Object projectId,
-            @P("Optional. Maximum number of tasks to return per sprint/unscheduled. Default 10, max 30.") Integer limit) {
+            @P("The ID of the project") Long projectId,
+            @P(value = "Optional. Maximum number of tasks to return per sprint/unscheduled. Default 10, max 30.", required = false) Integer limit) {
         return sprintAiTools.getSprintBacklog(projectId, limit);
     }
 
     @Tool("Fetch the active sprint board for a project (tasks in the active sprint organized by column).")
     public Object getSprintBoard(
             @P("The ID of the project") Long projectId,
-            @P("Optional. Maximum number of active tasks to return. Default 15, max 30.") Integer limit) {
+            @P(value = "Optional. Maximum number of active tasks to return. Default 15, max 30.", required = false) Integer limit) {
         return sprintAiTools.getSprintBoard(projectId, limit);
     }
 
     @Tool("Plan and create a new sprint in a project. Requires confirmation.")
     public Object createSprint(
-            @P("The project ID. If missing or not specified, you MUST still call this tool with a null/empty projectId; it will automatically return the form.") Long projectId,
-            @P("Name of the sprint, e.g. 'Sprint 3'. If missing or not specified, you MUST still call this tool with a null/empty name; it will automatically return the form.") String name,
-            @P("Optional start date in YYYY-MM-DD format") String startDate,
-            @P("Optional end date in YYYY-MM-DD format") String endDate,
-            @P("Optional goal or objective of the sprint") String goal) {
+            @P(value = "The project ID. If it is not known, still call this tool without it: it returns a form to fill in.", required = false) Long projectId,
+            @P(value = "Name of the sprint, e.g. 'Sprint 3'. If the user has not given one, still call this tool without it: it returns a form to fill in.", required = false) String name,
+            @P(value = "Optional start date in YYYY-MM-DD format", required = false) String startDate,
+            @P(value = "Optional end date in YYYY-MM-DD format", required = false) String endDate,
+            @P(value = "Optional goal or objective of the sprint", required = false) String goal) {
         return sprintAiTools.createSprint(projectId, name, startDate, endDate, goal);
     }
 
@@ -719,10 +719,10 @@ public class TaskPilotAiTools {
     public Object updateSprint(
             @P("The project ID") Long projectId,
             @P("The ID of the sprint") Long sprintId,
-            @P("Optional sprint name") String name,
-            @P("Optional start date in YYYY-MM-DD format") String startDate,
-            @P("Optional end date in YYYY-MM-DD format") String endDate,
-            @P("Optional sprint goal") String goal) {
+            @P(value = "Optional sprint name", required = false) String name,
+            @P(value = "Optional start date in YYYY-MM-DD format", required = false) String startDate,
+            @P(value = "Optional end date in YYYY-MM-DD format", required = false) String endDate,
+            @P(value = "Optional sprint goal", required = false) String goal) {
         return sprintAiTools.updateSprint(projectId, sprintId, name, startDate, endDate, goal);
     }
 
@@ -731,7 +731,7 @@ public class TaskPilotAiTools {
             @P("The project ID") Long projectId,
             @P("The ID of the sprint") Long sprintId,
             @P("Map containing only changed fields") Object patchData,
-            @P("Optional reason for the change") String reason) {
+            @P(value = "Optional reason for the change", required = false) String reason) {
         return sprintAiTools.patchSprint(projectId, sprintId, patchData, reason);
     }
 
@@ -755,7 +755,7 @@ public class TaskPilotAiTools {
             @P("The ID of the sprint to complete") Long sprintId,
             @P("The sprint version observed by caller (required)") Long expectedSprintVersion,
             @P("Explicit carryover destination for unfinished tasks: BACKLOG or SPRINT") String carryoverDestination,
-            @P("Target sprint ID when carryoverDestination is SPRINT (null for BACKLOG)") Long targetSprintId) {
+            @P(value = "Optional. Target sprint ID, needed only when carryoverDestination is SPRINT", required = false) Long targetSprintId) {
         return sprintAiTools.completeSprint(projectId, sprintId, expectedSprintVersion, carryoverDestination, targetSprintId);
     }
 
@@ -767,19 +767,9 @@ public class TaskPilotAiTools {
         return sprintAiTools.assignTaskToSprint(taskId, sprintId, expectedTaskVersion);
     }
 
-    @Tool("Execute multiple query chains in parallel. Each chain is a sequence of dependent queries. " +
-          "Chains run simultaneously on separate threads for maximum speed. " +
-          "Entities: projects, tasks, members, sprints, comments, workload, notifications. " +
-          "Use 'ref' within a chain to reference previous step results by key name. " +
-          "Use 'aggregate' for special project selection: $latest, $mostMembers, $mostTasks. " +
-          "CRITICAL: Do NOT call this tool if the request involves any write/CUD operations (e.g. createTask, patchTask, createProject). You MUST call the specific CUD tool directly in the first turn.")
+    @Tool(SystemAiTools.SMART_QUERY_DESCRIPTION)
     public Object smartQuery(
-        @P("List of query chains. Each chain is a list of sequential query steps. " +
-           "Example: " +
-           "[{\"steps\": [{\"key\":\"p\", \"entity\":\"projects\", \"aggregate\":\"$latest\"}, " +
-           "{\"key\":\"t\", \"entity\":\"tasks\", \"ref\":{\"projectId\":\"p\"}, \"filters\":{\"dueToday\":\"true\"}}]}, " +
-           "{\"steps\": [{\"key\":\"all\", \"entity\":\"projects\"}, " +
-           "{\"key\":\"w\", \"entity\":\"workload\", \"ref\":{\"projectId\":\"all\"}, \"sort\":\"activeWorkloadScore DESC\", \"limit\":1}]}]") 
+        @P(SystemAiTools.SMART_QUERY_CHAINS_DESCRIPTION)
         List<java.util.Map> chains
     ) {
         return systemAiTools.smartQuery(chains);
@@ -789,7 +779,7 @@ public class TaskPilotAiTools {
     public Object searchProjectKnowledge(
             @P("The project ID to search documentation within") Long projectId,
             @P("The natural language search query or topic to search for in project documents") String query,
-            @P(KnowledgeAiTools.LIMIT_DESCRIPTION) Integer limit) {
+            @P(value = KnowledgeAiTools.LIMIT_DESCRIPTION, required = false) Integer limit) {
         if (knowledgeAiTools == null) {
             return "Project knowledge search tool is currently unavailable";
         }
@@ -810,8 +800,8 @@ public class TaskPilotAiTools {
     @Tool("Liệt kê các tệp/tài liệu trong dự án theo danh mục (DOCUMENT, SPREADSHEET, PRESENTATION, IMAGE, VIDEO, AUDIO, ARCHIVE, CODE, RECORDING, OTHER) hoặc mới nhất")
     public Object listProjectFiles(
             @P("ID dự án cần xem danh sách tệp") Long projectId,
-            @P("Optional. Danh mục tệp (ví dụ: DOCUMENT, SPREADSHEET, IMAGE, RECORDING)") String category,
-            @P("Optional. Số lượng tệp tối đa (mặc định 10, tối đa 50)") Integer limit) {
+            @P(value = "Optional. Danh mục tệp (ví dụ: DOCUMENT, SPREADSHEET, IMAGE, RECORDING)", required = false) String category,
+            @P(value = "Optional. Số lượng tệp tối đa (mặc định 10, tối đa 50)", required = false) Integer limit) {
         if (fileAiTools == null) {
             return "File AI tools currently unavailable";
         }
@@ -822,8 +812,8 @@ public class TaskPilotAiTools {
     public Object searchProjectFiles(
             @P("ID dự án cần tìm kiếm tệp") Long projectId,
             @P("Từ khóa tìm kiếm (tên tệp hoặc định dạng như pdf, docx, png)") String keyword,
-            @P("Optional. Danh mục tệp để lọc kết quả") String category,
-            @P("Optional. Số lượng tệp tối đa (mặc định 10, tối đa 50)") Integer limit) {
+            @P(value = "Optional. Danh mục tệp để lọc kết quả", required = false) String category,
+            @P(value = "Optional. Số lượng tệp tối đa (mặc định 10, tối đa 50)", required = false) Integer limit) {
         if (fileAiTools == null) {
             return "File AI tools currently unavailable";
         }
@@ -857,7 +847,7 @@ public class TaskPilotAiTools {
     @Tool("Đọc các tin nhắn trao đổi gần đây trong kênh thảo luận nhóm của dự án")
     public Object getChannelMessages(
             @P("ID dự án cần đọc tin nhắn") Long projectId,
-            @P("Optional. Số lượng tin nhắn tối đa cần lấy (mặc định 20, tối đa 50)") Integer limit) {
+            @P(value = "Optional. Số lượng tin nhắn tối đa cần lấy (mặc định 20, tối đa 50)", required = false) Integer limit) {
         if (chatAiTools == null) {
             return "Chat AI tools currently unavailable";
         }
@@ -867,9 +857,9 @@ public class TaskPilotAiTools {
     @Tool("Tìm kiếm tin nhắn trong kênh thảo luận nhóm của dự án theo từ khóa nội dung hoặc tên người gửi")
     public Object searchChatMessages(
             @P("ID dự án cần tìm kiếm tin nhắn") Long projectId,
-            @P("Optional. Từ khóa nội dung tin nhắn cần tìm") String keyword,
-            @P("Optional. Tên người gửi cần tìm") String senderName,
-            @P("Optional. Số lượng tin nhắn tối đa (mặc định 20, tối đa 50)") Integer limit) {
+            @P(value = "Optional. Từ khóa nội dung tin nhắn cần tìm", required = false) String keyword,
+            @P(value = "Optional. Tên người gửi cần tìm", required = false) String senderName,
+            @P(value = "Optional. Số lượng tin nhắn tối đa (mặc định 20, tối đa 50)", required = false) Integer limit) {
         if (chatAiTools == null) {
             return "Chat AI tools currently unavailable";
         }
@@ -893,8 +883,8 @@ public class TaskPilotAiTools {
     @Tool("Liệt kê danh sách các cuộc họp video trong dự án (có thể lọc theo trạng thái ACTIVE, SCHEDULED, ENDED)")
     public Object listProjectMeetings(
             @P("ID dự án cần xem cuộc họp") Long projectId,
-            @P("Trạng thái cuộc họp: ACTIVE, SCHEDULED, ENDED (để trống nếu lấy tất cả)") String status,
-            @P("Số lượng kết quả tối đa (mặc định 20)") Integer limit) {
+            @P(value = "Optional. Trạng thái cuộc họp: ACTIVE, SCHEDULED, ENDED (bỏ qua nếu lấy tất cả)", required = false) String status,
+            @P(value = "Optional. Số lượng kết quả tối đa (mặc định 20)", required = false) Integer limit) {
         if (meetingAiTools == null) {
             return "Meeting AI tools currently unavailable";
         }
@@ -915,10 +905,10 @@ public class TaskPilotAiTools {
     public Object scheduleMeeting(
             @P("ID dự án cần tạo cuộc họp") Long projectId,
             @P("Tiêu đề cuộc họp") String title,
-            @P("Mô tả hoặc mục tiêu cuộc họp (tùy chọn)") String description,
+            @P(value = "Optional. Mô tả hoặc mục tiêu cuộc họp", required = false) String description,
             @P("Thời gian bắt đầu (định dạng ISO-8601 ví dụ 2026-11-04T09:00:00Z hoặc YYYY-MM-DDTHH:mm)") String startTime,
-            @P("Thời gian kết thúc (định dạng ISO-8601 hoặc YYYY-MM-DDTHH:mm, tùy chọn)") String endTime,
-            @P("Bật tự động ghi hình khi phòng mở (mặc định true)") Boolean recordingEnabled) {
+            @P(value = "Optional. Thời gian kết thúc (định dạng ISO-8601 hoặc YYYY-MM-DDTHH:mm)", required = false) String endTime,
+            @P(value = "Optional. Bật tự động ghi hình khi phòng mở (mặc định true)", required = false) Boolean recordingEnabled) {
         if (meetingAiTools == null) {
             return "Meeting AI tools currently unavailable";
         }
@@ -929,8 +919,8 @@ public class TaskPilotAiTools {
     public Object summarizeMeeting(
             @P("ID dự án") Long projectId,
             @P("ID cuộc họp cần tóm tắt") Long meetingId,
-            @P("Nguồn dữ liệu ưu tiên: TRANSCRIPT, NOTES, CHAT_WINDOW (tùy chọn)") String sourceKind,
-            @P("Bắt buộc tạo mới bỏ qua bản tóm tắt đã lưu trong cache (mặc định false)") Boolean forceRegenerate) {
+            @P(value = "Optional. Nguồn dữ liệu ưu tiên: TRANSCRIPT, NOTES, CHAT_WINDOW", required = false) String sourceKind,
+            @P(value = "Optional. Bắt buộc tạo mới, bỏ qua bản tóm tắt đã lưu trong cache (mặc định false)", required = false) Boolean forceRegenerate) {
         if (meetingAiTools == null) {
             return "Meeting AI tools currently unavailable";
         }
@@ -941,7 +931,7 @@ public class TaskPilotAiTools {
     public Object createTasksFromMeetingActionItems(
             @P("ID dự án") Long projectId,
             @P("ID cuộc họp chứa các action items") Long meetingId,
-            @P("Danh sách tùy biến các action items nếu người dùng muốn chỉnh sửa trước khi tạo (tùy chọn)") Object customActionItems) {
+            @P(value = "Optional. Danh sách action items người dùng đã chỉnh sửa trước khi tạo; bỏ qua để dùng action items của cuộc họp", required = false) List<Map> customActionItems) {
         if (meetingAiTools == null) {
             return "Meeting AI tools currently unavailable";
         }

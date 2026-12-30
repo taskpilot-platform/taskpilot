@@ -22,6 +22,9 @@ import java.util.regex.Pattern;
 @Component
 public class ChatMessageSanitizer {
 
+    private static final String UNANSWERED_REQUEST = "[System: The answer to the request above is not available. "
+            + "Treat that request as closed and do not act on it unless the user asks for it again.]";
+
     private static final Pattern THINK_BLOCK_PATTERN = Pattern.compile(
             "<\\s*(?:d?think|thought)\\b[^>]*>(.*?)<\\s*/\\s*(?:d?think|thought)\\s*>",
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
@@ -38,6 +41,7 @@ public class ChatMessageSanitizer {
      * 1. Filters out past confirmation messages to avoid memory pollution.
      * 2. Flattens AiMessage tool calls into plain text.
      * 3. Flattens ToolExecutionResultMessage into SystemMessage semantic memory.
+     * 4. Closes a request whose answer is missing, because the turn failed or the answer was dropped above.
      */
     public List<ChatMessage> sanitizeHistoryForTools(List<ChatMessage> rawMessages) {
         if (rawMessages == null || rawMessages.isEmpty()) {
@@ -95,8 +99,8 @@ public class ChatMessageSanitizer {
             cleanedRawMessages.add(msg);
         }
 
-        // Keep the first SystemMessage (if any) and at most 8 most recent messages,
-        // while ensuring the current user request stays in context across deep tool rounds.
+        // Keep the first SystemMessage (if any) and at most 8 most recent messages, but never cut the current turn:
+        // the request and every tool result it produced stay in context.
         List<ChatMessage> filteredMessages = new ArrayList<>();
         if (!cleanedRawMessages.isEmpty() && cleanedRawMessages.get(0) instanceof SystemMessage) {
             filteredMessages.add(cleanedRawMessages.get(0));
@@ -104,8 +108,8 @@ public class ChatMessageSanitizer {
 
         int startIdx = Math.max(filteredMessages.isEmpty() ? 0 : 1, cleanedRawMessages.size() - 8);
         if (cleanedCurrentIdx >= 0 && cleanedCurrentIdx < startIdx) {
-            filteredMessages.add(cleanedRawMessages.get(cleanedCurrentIdx));
-            log.info("[Sanitizer] Kept current user request outside recent window.");
+            startIdx = cleanedCurrentIdx;
+            log.info("[Sanitizer] Kept the current turn outside recent window.");
         }
         for (int i = startIdx; i < cleanedRawMessages.size(); i++) {
             if (i == 0 && cleanedRawMessages.get(0) instanceof SystemMessage) {
@@ -115,8 +119,14 @@ public class ChatMessageSanitizer {
         }
 
         List<ChatMessage> safeMessages = new ArrayList<>();
+        ChatMessage previous = null;
 
         for (ChatMessage msg : filteredMessages) {
+            if (previous instanceof UserMessage && msg instanceof UserMessage) {
+                // Without this the two requests are merged into one later on.
+                safeMessages.add(AiMessage.from(UNANSWERED_REQUEST));
+            }
+            previous = msg;
             if (msg instanceof AiMessage aiMsg) {
                 String cleanText = aiMsg.text();
                 if (cleanText != null) {

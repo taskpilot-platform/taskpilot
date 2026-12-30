@@ -29,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -131,7 +132,7 @@ class AiStreamingServiceTest {
 
         SmartRoutingService.RoutingDecision decision = new SmartRoutingService.RoutingDecision(
                 chatModel, "mock-model", false, false);
-        when(routingService.route(anyString(), anyString())).thenReturn(decision);
+        when(routingService.route(anyString(), anyList())).thenReturn(decision);
 
         SseEmitter emitter = streamingService.streamChat(1L, 100L, "Hello", "msg-valid");
 
