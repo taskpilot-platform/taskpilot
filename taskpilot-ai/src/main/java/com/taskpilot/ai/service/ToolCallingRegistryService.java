@@ -98,13 +98,13 @@ public class ToolCallingRegistryService {
         register("getSubtasks", Set.of(ToolScope.TASK), List.of("subtask", "task con"), 20, false);
         registerMutation("createTask", Set.of(ToolScope.TASK), List.of("create task", "new task", "tao task", "tạo task", "tao cong viec", "tạo công việc", "them task", "them cong viec"), 60, false);
         registerMutation("createSuccessorTask", Set.of(ToolScope.TASK), List.of("successor", "follow up", "follow-up", "bug tiep theo", "task ke tiep"), 35, false);
-        registerMutation("submitTaskWork", Set.of(ToolScope.TASK), List.of("submit", "nop bai", "nop task", "gui duyet", "submit task"), 45, false);
+        registerMutation("submitTaskWork", Set.of(ToolScope.TASK), List.of("submit", "nop bai", "nop task", "gui duyet", "submit task", "hoan thanh", "xong", "done"), 45, false);
         registerMutation("withdrawTaskSubmission", Set.of(ToolScope.TASK), List.of("withdraw", "rut lai", "huy nop", "rut bai nop"), 40, false);
-        registerMutation("reviewTaskSubmission", Set.of(ToolScope.TASK), List.of("review task", "duyet task", "duyet bai", "self attest", "cham diem task"), 45, false);
+        registerMutation("reviewTaskSubmission", Set.of(ToolScope.TASK), List.of("review task", "duyet task", "duyet bai", "self attest", "cham diem task", "hoan thanh", "xong", "done"), 45, false);
         registerMutation("reopenTask", Set.of(ToolScope.TASK), List.of("reopen", "mo lai", "mo lai task"), 40, false);
         registerMutation("supersedeTaskEvaluation", Set.of(ToolScope.TASK), List.of("supersede", "sua danh gia", "cap nhat danh gia"), 35, false);
         registerMutation("updateTask", Set.of(ToolScope.TASK), List.of("update task", "cap nhat cong viec", "sua task"), 30, false);
-        registerMutation("patchTask", Set.of(ToolScope.TASK, ToolScope.ASSIGNMENT), List.of("update task", "cap nhat cong viec", "sua task", "deadline", "due date", "han chot", "hạn chót", "doi han", "đổi hạn", "reassign", "phan cong lai", "phân công lại", "assign", "giao task", "gan cho", "giao cho", "gán task", "phân công"), 65, false);
+        registerMutation("patchTask", Set.of(ToolScope.TASK, ToolScope.ASSIGNMENT), List.of("han", "update task", "cap nhat cong viec", "sua task", "deadline", "due date", "han chot", "hạn chót", "doi han", "đổi hạn", "reassign", "phan cong lai", "phân công lại", "assign", "giao task", "gan cho", "giao cho", "gán task", "phân công"), 65, false);
         registerMutation("updateTaskStatus", Set.of(ToolScope.TASK), List.of("status", "trang thai", "hoan thanh", "done", "todo", "chuyen", "chuyen trang thai", "chuyen sang"), 40, false);
         registerMutation("deleteTask", Set.of(ToolScope.TASK), List.of("delete task", "xoa task"), 45, false);
         registerMutation("moveTaskKanban", Set.of(ToolScope.TASK, ToolScope.PROJECT), List.of("move", "kanban", "board", "chuyen", "di chuyen", "cot", "chuyen cot"), 20, false);
@@ -150,11 +150,11 @@ public class ToolCallingRegistryService {
         registerMutation("patchMySkill", Set.of(ToolScope.MEMBER), List.of("update skill", "cap nhat skill", "sua skill", "doi level skill", "đổi level skill", "doi level", "doi level ky nang", "tang level", "tang skill", "tang ky nang", "giam level", "giam skill", "giam ky nang", "giam cap", "giam xuong", "nang level", "nang skill", "nang ky nang", "nang cap", "ha level", "ha skill", "ha ky nang", "ha cap"), 45, false);
         registerMutation("deleteMySkill", Set.of(ToolScope.MEMBER), List.of("delete skill", "remove skill", "xoa skill", "xóa kỹ năng", "xoa ky nang"), 30, false);
         registerMutation("updateTaskRequiredSkills", Set.of(ToolScope.TASK, ToolScope.AHP, ToolScope.ASSIGNMENT), List.of("required skill", "ky nang can thiet", "ky nang yeu cau", "kỹ năng yêu cầu", "cap nhat ky nang", "cập nhật kỹ năng"), 60, false);
-        registerMutation("assignTaskToMember", Set.of(ToolScope.ASSIGNMENT, ToolScope.TASK), List.of("assign", "giao", "phan cong"), 65, false);
-        registerMutation("assignTaskToMemberByName", Set.of(ToolScope.ASSIGNMENT, ToolScope.TASK), List.of("assign by name", "giao cho", "phân công cho", "phan cong cho"), 65, false);
+        registerMutation("assignTaskToMember", Set.of(ToolScope.ASSIGNMENT, ToolScope.TASK), List.of("assign", "giao", "phan cong", "gan cho", "gan luon", "lam task"), 65, false);
+        registerMutation("assignTaskToMemberByName", Set.of(ToolScope.ASSIGNMENT, ToolScope.TASK), List.of("assign by name", "giao cho", "phân công cho", "phan cong cho", "gan cho", "gan luon", "lam task"), 65, false);
         register("recommendAssignmentCandidates", Set.of(ToolScope.AHP, ToolScope.ASSIGNMENT, ToolScope.MEMBER), List.of("recommend", "goi y"), 30, false);
         register("recommendTaskAssignmentCandidates", Set.of(ToolScope.TASK, ToolScope.AHP, ToolScope.ASSIGNMENT, ToolScope.MEMBER), List.of("recommend task", "goi y task", "rcm", "nguoi khac", "người khác", "so sanh", "so sánh", "compare", "reassign"), 70, false);
-        registerMutation("recommendAndAssignTask", Set.of(ToolScope.TASK, ToolScope.ASSIGNMENT, ToolScope.AHP, ToolScope.MEMBER), List.of("assign", "giao viec", "phan cong", "phu hop", "best member", "nguoi phu hop"), 50, false);
+        registerMutation("recommendAndAssignTask", Set.of(ToolScope.TASK, ToolScope.ASSIGNMENT, ToolScope.AHP, ToolScope.MEMBER), List.of("assign", "giao viec", "phan cong", "gan luon", "phu hop", "best member", "nguoi phu hop"), 50, false);
         
         // GENERAL / ACTIONS
         registerMutation("confirmPendingAction", Set.of(ToolScope.GENERAL), List.of("confirm", "dong y", "xac nhan"), 40, false);
@@ -360,7 +360,7 @@ public class ToolCallingRegistryService {
 
             final String finalArgs = request.arguments() != null ? request.arguments() : "";
 
-            if (ctx != null && ctx.allowedTools() != null && !ctx.allowedTools().isEmpty()) {
+            if (ctx != null && ctx.allowedTools() != null) {
                 if (!ctx.allowedTools().contains(toolName)) {
                     log.warn("[AI Tools] Tool {} is not allowed in this turn. Allowed tools: {}", toolName, ctx.allowedTools());
                     throw new IllegalArgumentException("Tool '" + toolName + "' is not available in the current context. You must only call tools that were explicitly provided in the 'tools' parameter. Available tools: " + ctx.allowedTools());

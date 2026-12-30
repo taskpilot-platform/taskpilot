@@ -26,6 +26,7 @@ import com.taskpilot.ai.streaming.sse.AiSseTransport;
 import com.taskpilot.ai.streaming.tool.ConfirmationBlockParser;
 import com.taskpilot.ai.streaming.tool.StreamingToolCoordinator;
 import com.taskpilot.ai.tools.TaskPilotAiTools;
+import com.taskpilot.ai.tools.ToolExecutionContext;
 import com.taskpilot.ai.tools.domain.AhpAssignmentAiTools;
 import com.taskpilot.ai.tools.domain.ChatAiTools;
 import com.taskpilot.ai.tools.domain.CommentAiTools;
@@ -58,6 +59,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
@@ -102,6 +104,8 @@ public final class CopilotEngineRig {
     public final List<String> calledModels = Collections.synchronizedList(new ArrayList<>());
     public final List<ChatRequest> requests = Collections.synchronizedList(new ArrayList<>());
     public final List<ToolExecutionRequest> executedTools = Collections.synchronizedList(new ArrayList<>());
+    /** Tools the registry would accept while the last tool ran. */
+    public volatile Collection<String> allowedTools = List.of();
     public final List<Sent> sent = Collections.synchronizedList(new ArrayList<>());
     public final SmartRoutingService routing;
     public final ToolCallingRegistryService registry;
@@ -177,6 +181,7 @@ public final class CopilotEngineRig {
             @Override
             public String execute(ToolExecutionRequest request) {
                 executedTools.add(request);
+                allowedTools = ToolExecutionContext.get().allowedTools();
                 return toolOutput.apply(request);
             }
         };
@@ -223,7 +228,7 @@ public final class CopilotEngineRig {
         history.addAll(Arrays.asList(earlierMessages));
         history.add(UserMessage.from(question));
 
-        SmartRoutingService.RoutingDecision decision = CopilotRoutingFixture.decide(routing, question, history);
+        SmartRoutingService.RoutingDecision decision = routing.route(question, history);
         engine.doStream(new SseEmitter(60_000L), new AtomicBoolean(false),
                 ChatSessionEntity.builder().id(1L).userId(2L).title("test").build(), 1L, 2L, question, history,
                 systemPrompt, decision.model(), decision.modelName(), System.currentTimeMillis(), false,
@@ -306,18 +311,6 @@ public final class CopilotEngineRig {
             ReflectionTestUtils.setField(routing, "ahpFallbackKeywordsRaw",
                     ApplicationYaml.value("ai.routing.ahp-fallback-keywords"));
             return routing;
-        }
-
-        /** Same input the streaming service gives to routing. */
-        public static SmartRoutingService.RoutingDecision decide(
-                SmartRoutingService routing, String question, List<ChatMessage> history) {
-            String context = history.stream().map(message -> switch (message) {
-                case UserMessage user -> user.singleText();
-                case AiMessage assistant -> assistant.text() == null ? "" : assistant.text();
-                case SystemMessage system -> system.text();
-                default -> "";
-            }).reduce("", (left, right) -> left + "\n" + right);
-            return routing.route(question, context);
         }
     }
 

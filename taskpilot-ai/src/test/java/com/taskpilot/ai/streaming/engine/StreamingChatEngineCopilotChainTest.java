@@ -211,6 +211,7 @@ class StreamingChatEngineCopilotChainTest {
         when(systemSettingPort.findJsonObjectByKey("ai.model_priority")).thenReturn(Optional.empty());
         when(sseTransport.safeSend(any(), any(), any(), any())).thenReturn(true);
         when(promptBuilder.buildCompactSystemPrompt(anyString())).thenAnswer(inv -> inv.getArgument(0));
+        when(promptBuilder.buildAssistSystemPrompt(anyString())).thenAnswer(inv -> inv.getArgument(0));
         when(promptBuilder.getPeriodicSteps(anyString())).thenReturn(List.of());
         when(messageRepository.findLastNBySessionId(anyLong(), any())).thenReturn(List.of());
         when(tokenCountEstimator.estimateTokenCountInMessages(any())).thenReturn(200);

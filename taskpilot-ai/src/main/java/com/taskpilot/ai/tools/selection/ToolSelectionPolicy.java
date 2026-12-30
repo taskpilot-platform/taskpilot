@@ -14,6 +14,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 @Component
 public class ToolSelectionPolicy {
@@ -28,6 +29,8 @@ public class ToolSelectionPolicy {
         "confirmPendingAction",
         "cancelPendingAction"
     );
+
+    private static final Pattern NUMBERED_TASK = Pattern.compile("\\b(?:task|cong viec|nhiem vu)\\s+(?:id\\s+|so\\s+)?\\d+\\b");
 
     private static final Set<String> REDUNDANT_UPDATE_TOOLS = Set.of(
         "updateProject",
@@ -66,6 +69,16 @@ public class ToolSelectionPolicy {
             if (allTools.containsKey(core)) {
                 selected.add(core);
             }
+        }
+
+        // A numbered task: its project and current version are only known after reading it
+        if (NUMBERED_TASK.matcher(normalized).find() && allTools.containsKey("getTaskDetails")) {
+            selected.add("getTaskDetails");
+        }
+
+        // Forms sent by the app name the tool that handles them
+        if (message != null) {
+            allTools.keySet().stream().filter(message::contains).forEach(selected::add);
         }
 
         // 2. Knowledge / Document inquiry heuristic
@@ -198,7 +211,7 @@ public class ToolSelectionPolicy {
         if (toolName.startsWith("move")) {
             return KeywordMatcher.matchesAny(normalized, List.of("move", "di chuyen", "kanban", "chuyen cot"));
         }
-        if (toolName.startsWith("assign")) {
+        if (toolName.startsWith("assign") || toolName.equals("recommendAndAssignTask")) {
             return KeywordMatcher.matchesAny(normalized, List.of("assign", "reassign", "giao", "gan", "phan cong", "vao sprint", "dua vao sprint"));
         }
         if (toolName.startsWith("start")) {
@@ -217,7 +230,7 @@ public class ToolSelectionPolicy {
             return KeywordMatcher.matchesAny(normalized, List.of("dat lich", "len lich", "tao cuoc hop", "schedule meeting", "hen lich"));
         }
         if (toolName.startsWith("submit")) {
-            return KeywordMatcher.matchesAny(normalized, List.of("nop", "gui duyet", "submit"));
+            return KeywordMatcher.matchesAny(normalized, List.of("nop", "gui duyet", "submit", "hoan thanh", "xong", "done"));
         }
         if (toolName.startsWith("withdraw")) {
             return KeywordMatcher.matchesAny(normalized, List.of("rut", "huy nop", "withdraw"));

@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.List;
 import java.util.stream.StreamSupport;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -57,6 +58,21 @@ class ToolArgumentHandlingTest {
     @AfterEach
     void tearDown() {
         ToolExecutionContext.clear();
+    }
+
+    @Test
+    void onlyToolsOfferedToTheModelCanRun() {
+        ToolExecutionRequest request = ToolExecutionRequest.builder().id("1").name("deleteTask")
+                .arguments("{\"taskId\":12,\"expectedTaskVersion\":1}").build();
+
+        for (List<String> offered : List.of(List.<String>of(), List.of("getTaskDetails"))) {
+            ToolExecutionContext.set(new ToolExecutionContext.Context(USER_ID, 11L, "test", offered));
+            assertThat(registry.execute(request)).as("offered: %s", offered).contains("not available in the current context");
+        }
+        ToolExecutionContext.set(new ToolExecutionContext.Context(USER_ID, 11L, "test", List.of("deleteTask")));
+        assertThat(registry.execute(request)).contains("confirmationRequired");
+        ToolExecutionContext.set(new ToolExecutionContext.Context(USER_ID, 11L, "called by the application itself"));
+        assertThat(registry.execute(request)).contains("confirmationRequired");
     }
 
     private JsonNode call(String tool, String arguments) throws Exception {

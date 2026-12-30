@@ -7,6 +7,10 @@ import com.taskpilot.ai.routing.CopilotModelPolicy;
 import com.taskpilot.ai.routing.CopilotRoutingProperties;
 import com.taskpilot.ai.routing.ModelCandidate;
 import com.taskpilot.ai.util.TokenEstimationUtil;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,6 +26,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -329,18 +334,22 @@ public class SmartRoutingService {
     }
 
     public RoutingDecision route(String userMessage) {
-        return route(userMessage, null);
+        return route(userMessage, List.of());
     }
 
-    public RoutingDecision route(String userMessage, String contextHistory) {
+    /**
+     * @param history the conversation sent to the model. All of it counts towards the token estimate, but the intent
+     *                only comes from the message itself and what was said right before it
+     */
+    public RoutingDecision route(String userMessage, List<ChatMessage> history) {
         String outerUserMessage = stripQuotedPayloads(userMessage);
         String normalized = normalize(outerUserMessage);
-        String normalizedContext = normalize(contextHistory);
-        boolean directAssignmentExecution = isDirectAssignmentExecution(normalized, normalizedContext);
+        boolean directAssignmentExecution = isDirectAssignmentExecution(normalized) || continuesAssignment(userMessage, history);
         boolean pendingActionConfirmation = isPendingActionConfirmation(userMessage, normalized);
         boolean requiresAHP = directAssignmentExecution || pendingActionConfirmation ? false : resolveRequiresAHP(outerUserMessage);
 
-        int estimatedTokens = tokenEstimationUtil.estimateTotal(userMessage, contextHistory);
+        int estimatedTokens = tokenEstimationUtil.estimateTotal(userMessage,
+                history.stream().map(SmartRoutingService::textOf).collect(Collectors.joining("\n")));
         log.info("[SmartRouting] Route requested. groqEnabled={}, groqOssReasoningModel={}, groqOssReasoningTextModel={}, openRouterEnabled={}, requiresAHP={}, tokens: {}",
                 groqEnabled,
                 groqOssReasoningModel != null ? "non-null" : "null",
@@ -349,13 +358,8 @@ public class SmartRoutingService {
                 requiresAHP,
                 estimatedTokens);
 
-        boolean hasExecutionVerb = containsAny(normalized, List.of(
-            "tao", "them", "sua", "xoa", "cap nhat", "doi", "gan", "giao", "assign", "move", "close", "complete", "start", "delete", "update", "create", "recommend", "goi y"
-        ));
-
-        boolean likelyNeedsTools = pendingActionConfirmation || directAssignmentExecution || hasExecutionVerb
-                || isWriteIntent(userMessage)
-                || detectScopes(outerUserMessage).contains(ToolScope.KNOWLEDGE)
+        // The model decides whether it needs a tool. Guessing it from keywords left ordinary questions without any.
+        boolean likelyNeedsTools = !SMALL_TALK_PATTERN.matcher(normalized).matches()
                 || containsAny(normalized, splitKeywords(toolKeywordsRaw));
         boolean heavyContext = estimatedTokens > tokenThreshold;
 
@@ -394,10 +398,10 @@ public class SmartRoutingService {
         Set<ToolScope> scopes = EnumSet.noneOf(ToolScope.class);
         String normalized = normalize(stripQuotedPayloads(message));
         
-        if (containsAny(normalized, List.of("task", "cong viec", "cong việc", "tao task", "tao cong viec", "status", "nhiem vu"))) scopes.add(ToolScope.TASK);
+        if (containsAny(normalized, List.of("task", "subtask", "cong viec", "cong việc", "tao task", "tao cong viec", "status", "nhiem vu"))) scopes.add(ToolScope.TASK);
         if (containsAny(normalized, List.of("sprint", "chu ky"))) scopes.add(ToolScope.SPRINT);
         if (containsAny(normalized, List.of("project", "du an"))) scopes.add(ToolScope.PROJECT);
-        if (containsAny(normalized, List.of("giao", "assign", "phan cong", "phu hop", "ai lam", "member", "thanh vien", "recommend", "goi y", "skill", "ky nang", "kỹ năng", "level", "profile", "ho so"))) {
+        if (containsAny(normalized, List.of("giao", "gan cho", "gan luon", "gan task", "gan viec", "gan nguoi", "assign", "reassign", "assigned", "unassigned", "assignee", "phan cong", "phu hop", "ai lam", "member", "thanh vien", "recommend", "recommendation", "goi y", "skill", "ky nang", "kỹ năng", "level", "profile", "ho so"))) {
             scopes.add(ToolScope.ASSIGNMENT);
             scopes.add(ToolScope.AHP);
             scopes.add(ToolScope.MEMBER);
@@ -412,24 +416,69 @@ public class SmartRoutingService {
         return scopes.isEmpty() ? EnumSet.of(ToolScope.GENERAL) : scopes;
     }
 
-    private boolean isDirectAssignmentExecution(String normalized, String normalizedContext) {
-        if (normalized == null || normalized.isBlank()) {
+    private boolean isDirectAssignmentExecution(String normalized) {
+        if (normalized.isBlank() || NEGATED_WRITE_PATTERN.matcher(normalized).find()) {
             return false;
         }
 
-        String combined = normalized + "\n" + (normalizedContext == null ? "" : normalizedContext);
-        boolean hasAssignmentIntent = containsAny(combined, List.of(
-                "phan cong", "giao task", "giao viec", "gan task", "gan viec", "gan luon",
-                "chia viec", "assign", "assignment", "assignee", "intent: assign_task"));
+        boolean hasAssignmentIntent = containsAny(normalized, ASSIGNMENT_WORDS);
         boolean hasExecutionIntent = containsAny(normalized, List.of(
                 "thuc hien", "tien hanh", "ap dung", "lam di", "cap nhat", "xong gan",
                 "gan luon", "assign it", "immediately", "execute", "apply", "do it"));
-        boolean hasConcreteTask = normalized.matches("(?s).*\\btask\\s*\\d+\\b.*")
-                || normalized.matches("(?s).*\\btaskid\\s*[:#]?\\s*\\d+\\b.*")
-                || normalized.matches("(?s).*intent:\\s*assign_task_\\d+.*");
-        boolean hasSpecificTarget = normalized.matches("(?s).*\\b(cho|to)\\s+[a-z0-9_]+\\b.*");
+        boolean hasConcreteTask = normalized.matches(".*\\btask\\s*\\d+\\b.*")
+                || normalized.matches(".*\\btaskid\\s*\\d+\\b.*");
+        boolean hasSpecificTarget = normalized.matches(".*\\b(cho|to)\\s+(?!ai\\b)[a-z0-9]+\\b.*");
 
         return hasAssignmentIntent && (hasExecutionIntent || hasConcreteTask || hasSpecificTarget);
+    }
+
+    /** True when the user tells the assistant to go ahead with the assignment it has just talked about. */
+    public boolean continuesAssignment(String userMessage, List<ChatMessage> history) {
+        return GO_AHEAD_PATTERN.matcher(normalize(userMessage)).matches()
+                && containsAny(normalize(lastExchange(history)), ASSIGNMENT_WORDS);
+    }
+
+    /**
+     * True when only a tool can serve the message: a command, a confirmation, or a lookup of the user's own records.
+     * Any other message may just as well be answered in words.
+     */
+    public boolean expectsToolCall(String userMessage, List<ChatMessage> history) {
+        String normalized = normalize(stripQuotedPayloads(userMessage));
+        if (NEGATED_WRITE_PATTERN.matcher(normalized).find()) {
+            return false;
+        }
+        return isWriteIntent(userMessage)
+                || isPendingActionConfirmation(userMessage, normalized)
+                || continuesAssignment(userMessage, history)
+                || RECORD_LOOKUP_PATTERN.matcher(normalized).find();
+    }
+
+    /** The last answer and the message it replied to: without system prompt, tool data and the current message. */
+    private static String lastExchange(List<ChatMessage> history) {
+        int current = history.size() - 1;
+        while (current >= 0 && !(history.get(current) instanceof UserMessage)) {
+            current--;
+        }
+        List<String> exchange = new ArrayList<>();
+        for (int i = current - 1; i >= 0; i--) {
+            ChatMessage message = history.get(i);
+            if (message instanceof UserMessage || message instanceof AiMessage) {
+                exchange.addFirst(textOf(message));
+            }
+            if (message instanceof UserMessage) {
+                break;
+            }
+        }
+        return String.join("\n", exchange);
+    }
+
+    private static String textOf(ChatMessage message) {
+        return switch (message) {
+            case UserMessage user -> user.singleText();
+            case AiMessage assistant -> assistant.text() == null ? "" : assistant.text();
+            case SystemMessage system -> system.text();
+            default -> "";
+        };
     }
 
     private boolean isPendingActionConfirmation(String userMessage, String normalized) {
@@ -857,6 +906,34 @@ public class SmartRoutingService {
         return normalize(stripQuotedPayloads(message));
     }
 
+    /** Greetings, thanks and goodbyes with the words around them. A bare "ok" is not: it can answer a question. */
+    private static final java.util.regex.Pattern SMALL_TALK_PATTERN = java.util.regex.Pattern.compile(
+            "(?:(?:ok|oke|okay|da|vang|a|oi|em|minh|toi|tui|rat)\\s+){0,5}"
+                    + "(?:xin chao|chao|hello|hi|hey|alo|cam on|thanks|thank you|tam biet|bye|good morning|good night|chuc ngu ngon)"
+                    + "(?:\\s+(?:ban|em|anh|chi|minh|toi|tui|copilot|taskpilot|bot|moi nguoi|cac|nhe|nha|nhi|a|ah|oi|nhieu|rat|lam"
+                    + "|buoi|sang|trua|chieu|ngay|moi|tot lanh|da|giup|do|vi|xin chao|chao|hello|hi|cam on|thanks)){0,12}");
+
+    private static final List<String> ASSIGNMENT_WORDS = List.of(
+            "phan cong", "giao task", "giao viec", "giao cho", "gan task", "gan viec", "gan cho", "gan luon",
+            "chia viec", "assign", "reassign", "assignment", "assignee");
+
+    /** A short order to carry on, such as "ok làm đi", "thực hiện giúp mình". */
+    private static final java.util.regex.Pattern GO_AHEAD_PATTERN = java.util.regex.Pattern.compile(
+            "(?:(?:ok|oke|okay|u|uh|vang|da|duoc|dong y|yes|vay|the thi|roi)\\s+){0,4}"
+                    + "(?:lam|gan|giao|phan cong|assign|thuc hien|tien hanh|ap dung|trien khai|do it|go ahead)"
+                    + "(?:\\s+(?:luon|di|ngay|nhe|nha|giup|ho|gium|minh|toi|tui|em|cho|ban|vay|it|now)){0,6}");
+
+    /** A numbered record, a list of records, or the user's own records. */
+    private static final String RECORD_NOUNS = "(?:task|tasks|cong viec|nhiem vu|du an|project|projects|sprint|sprints|thong bao"
+            + "|notification|notifications|binh luan|comment|comments|cuoc hop|lich hop|meeting|meetings|file|files|tep|tai lieu"
+            + "|thanh vien|member|members|workload|ky nang|skill|skills)";
+    private static final java.util.regex.Pattern RECORD_LOOKUP_PATTERN = java.util.regex.Pattern.compile(
+            "\\b(?:task|cong viec|nhiem vu|du an|project|sprint|cuoc hop|meeting)\\s+(?:id\\s+|so\\s+)?\\d+\\b"
+                    + "|\\b(?:danh sach|liet ke|list|show|xem|hien thi|kiem tra)\\s+"
+                    + "(?:(?:danh sach|cac|nhung|tat ca|toan bo|all|the)\\s+){0,3}" + RECORD_NOUNS + "\\b"
+                    + "|\\b" + RECORD_NOUNS + "\\b(?:\\s+[a-z0-9]+){0,4}\\s+cua\\s+(?:toi|minh|tui|em)\\b"
+                    + "|\\bmy\\s+" + RECORD_NOUNS + "\\b");
+
     private static final java.util.regex.Pattern NEGATED_WRITE_PATTERN = java.util.regex.Pattern.compile(
             "\\b(dung|khong|khong duoc|khong can|khong nen|chua can|chua muon|chua nen|do not|don t|never)\\s+(?:[a-z0-9]+\\s+){0,2}"
                     + "(tao|lap|them|xoa|sua|cap nhat|chinh sua|doi|gan|giao|phan cong|nop|gui duyet|rut|huy|duyet|cham diem|mo lai|danh gia|create|add|delete|remove|update|patch|assign|submit|withdraw|review|reopen|supersede|schedule|confirm|archive|restore)\\b");
@@ -868,12 +945,13 @@ public class SmartRoutingService {
                     + "|\\b(co the|co bi|co mat)\\b.+\\bkhong\\b"
                     + "|\\bda\\b.+\\bchua\\b"
                     + "|\\b(cho ai|cua ai|chua)\\s*$"
+                    + "|\\b(du an|project|task|cong viec|nhiem vu|sprint|cuoc hop)\\s+nao\\s*$"
                     + "|^(?:ai\\s+(?:da|duoc|se|dang|la)|(?:xem\\s+)?lich su|du an nao|task nao|sprint nao|nhiem vu nao"
                     + "|can i|could i|may i|should i|would it|is it possible|do i need|have .+ been|has .+ been|did |when (?:does|do|did|will)|who (?:is|was|has|did))\\b");
 
     // Read-only past-participle list/status filters (e.g. "Xem các task đã hoàn thành", "Danh sách task đã xóa").
     private static final java.util.regex.Pattern READ_ONLY_PAST_FILTER_PATTERN = java.util.regex.Pattern.compile(
-            "\\b(xem|liet ke|tim|hien thi|danh sach|cac|nhung)\\s+(?:[a-z0-9]+\\s+){0,4}da\\s+(hoan thanh|xoa|giao|phan cong|luu tru|nop|duyet|bat dau|dong)\\b");
+            "\\b(xem|liet ke|tim|hien thi|danh sach|cac|nhung)\\s+(?:[a-z0-9]+\\s+){0,4}da\\s+(hoan thanh|xoa|giao|phan cong|luu tru|nop|duyet|bat dau|dong|dat lich|len lich|hen lich)\\b");
 
     // Mixed command + trailing explanation/guide clause stays fail-closed (e.g. "Tạo task 1 và giải thích quy trình").
     private static final java.util.regex.Pattern MIXED_CONJUNCTION_INQUIRY_PATTERN = java.util.regex.Pattern.compile(
@@ -892,7 +970,14 @@ public class SmartRoutingService {
     private static final java.util.regex.Pattern FLEXIBLE_DOMAIN_WRITE_PATTERN = java.util.regex.Pattern.compile(
             "\\bdanh dau\\b(?:\\s+[a-z0-9]+){0,4}\\s+\\bda doc\\b"
                     + "|\\b(gui|dang)\\s+thong bao\\b"
-                    + "|\\bthong bao\\s+(?:len|cho nhom|vao nhom|len kenh)\\b");
+                    + "|\\bthong bao\\s+(?:len|cho nhom|vao nhom|len kenh)\\b"
+                    + "|\\bdanh dau\\b(?:\\s+[a-z0-9]+){0,6}\\s+(?:xong|hoan thanh|done)\\b"
+                    // "Cho Minh làm task 65", but not "Cho tôi biết ai làm task 65"
+                    + "|\\bcho\\s+(?:(?!(?:ai|biet|xem|hoi|nguoi)\\b)[a-z0-9]+\\s+){1,4}lam\\s+(?:task|cong viec|nhiem vu|viec (?:nay|do|kia))\\b"
+                    // "Hạn task 65 lùi 2 ngày", but not "Hạn task 65 bị lùi"
+                    + "|\\b(?:han|deadline)\\b(?:\\s+(?!(?:bi|da|duoc)\\b)[a-z0-9]+){0,5}\\s+(?:lui|keo dai)\\b"
+                    + "|\\b(?:lui|day|gia|keo dai|rut ngan)\\s+(?:han|deadline)\\b"
+                    + "|^(?:hay\\s+|giup\\s+(?:minh|toi|tui)\\s+)?(?:binh luan|comment|nhan xet)\\s+(?:vao|cho|len|duoi)\\b");
 
     // Matches a grammatical question mark (? followed by whitespace or end of string),
     // ignoring URL query parameters like "https://example.com/doc?id=1".
@@ -961,6 +1046,7 @@ public class SmartRoutingService {
             "dua vao sprint", "dua task", "dua project", "dua sprint", "dua member", "dua thanh vien", "dua comment", "dua binh luan",
             "chuyen cot", "chuyen du an", "chuyen vao",
             "danh dau doc", "doc het thong bao", "doc tat ca thong bao", "doc het", "doc tat ca", "mark read", "mark as read", "read all",
+            "dat lich", "len lich", "hen lich",
             "gui thong bao", "dang thong bao", "broadcast", "announcement", "gui len kenh", "gui vao nhom",
             "tang level", "tang skill", "tang ky nang", "tang cap", "tang len", "giam level", "giam skill", "giam ky nang", "giam cap", "giam di", "giam xuong", "nang level", "nang skill", "nang ky nang", "nang cap", "nang len", "ha level", "ha skill", "ha ky nang", "ha cap", "ha xuong",
             "confirm", "xac nhan", "huy bo", "cancel",
@@ -978,13 +1064,15 @@ public class SmartRoutingService {
         return false;
     }
 
+    /** Whole words only (an English plural counts): "ngắn gọn" does not contain "gán". */
     private boolean containsAny(String text, List<String> keywords) {
         if (text == null || text.isBlank()) {
             return false;
         }
 
         for (String keyword : keywords) {
-            if (!keyword.isBlank() && text.contains(keyword)) {
+            if (!keyword.isBlank() && java.util.regex.Pattern
+                    .compile("\\b" + java.util.regex.Pattern.quote(keyword) + "s?\\b").matcher(text).find()) {
                 return true;
             }
         }

@@ -12,9 +12,7 @@ import com.taskpilot.ai.streaming.engine.StreamingChatEngine;
 import com.taskpilot.ai.streaming.sse.AiSseTransport;
 import com.taskpilot.infrastructure.exception.BusinessException;
 import com.taskpilot.infrastructure.observability.TaskPilotMetrics;
-import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
-import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import jakarta.annotation.PreDestroy;
@@ -111,15 +109,8 @@ public class AiStreamingService {
         chatStreamStatusService.updatePhase(sessionId, effectiveClientMessageId, Phase.ROUTING, null, null, null);
         sseTransport.safeSend(emitter, "phase", Phase.ROUTING.name(), null);
 
-        String contextText = requestHistory.stream().map(m -> {
-            if (m instanceof UserMessage um) return um.singleText();
-            if (m instanceof AiMessage am) return am.text() != null ? am.text() : "";
-            if (m instanceof SystemMessage sm) return sm.text();
-            return "";
-        }).reduce("", (a, b) -> a + "\n" + b);
-
         String routingInput = latestUserMessageText(requestHistory, userInput);
-        SmartRoutingService.RoutingDecision decision = routingService.route(routingInput, contextText);
+        SmartRoutingService.RoutingDecision decision = routingService.route(routingInput, requestHistory);
         StreamingChatModel selectedModel = decision.model();
         String modelName = decision.modelName();
         boolean requiresAHP = decision.requiresAHP();

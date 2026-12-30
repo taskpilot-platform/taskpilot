@@ -1,0 +1,87 @@
+# Sentences users type in chat, with the tools that can serve them. Any one of the listed tools is enough.
+# read      a listed tool is offered, and no write tool is
+# write     a listed tool is offered, and an answer without a tool call is not accepted
+# open      the model may answer in its own words
+# smalltalk no tools are needed
+read	Gợi ý người phù hợp cho task 65	recommendTaskAssignmentCandidates
+read	Ai phù hợp nhất để làm task 65?	recommendTaskAssignmentCandidates
+read	Task 65 nên giao cho ai?	recommendTaskAssignmentCandidates
+read	Nên chọn ai làm task 65	recommendTaskAssignmentCandidates
+read	Nên phân công cho ai?	recommendAssignmentCandidates
+read	Đề xuất nhân sự cho task 65	recommendTaskAssignmentCandidates
+read	Recommend assignee for task 65	recommendTaskAssignmentCandidates
+read	Tìm người làm task "Thiết kế API thanh toán" trong dự án Demo	queryProjects,queryTasks
+read	So sánh An và Minh cho task 65	recommendTaskAssignmentCandidates
+read	Ai làm cái này hợp nhất?	recommendTaskAssignmentCandidates,recommendAssignmentCandidates,queryTasks,queryProjects
+read	Còn ai khác không?	recommendTaskAssignmentCandidates,recommendAssignmentCandidates,queryProjects
+read	Ai đang rảnh nhất trong dự án 2?	getMemberWorkload,smartQuery
+read	Trong team ai rảnh vậy?	getMemberWorkload,smartQuery
+read	Ai đang quá tải?	getMemberWorkload,smartQuery
+read	Xem workload dự án 2	getMemberWorkload,smartQuery
+read	Khối lượng công việc của các thành viên dự án 2	getMemberWorkload,smartQuery
+read	Minh đang ôm bao nhiêu việc?	getMemberWorkload,queryTasks,smartQuery
+read	Cho tôi chi tiết task 65	getTaskDetails
+read	Danh sách task của tôi hôm nay	queryTasks,smartQuery
+read	Hôm nay tôi phải làm gì?	queryTasks,smartQuery
+read	Tôi có gì trễ hạn không?	queryTasks,smartQuery
+read	Tuần này có gì đến hạn?	queryTasks,smartQuery
+read	Còn việc nào chưa xong?	queryTasks,smartQuery
+read	List unassigned tasks in project 2	queryTasks,smartQuery
+read	Task nào chưa ai nhận trong dự án 2?	queryTasks,smartQuery
+read	Dự án của tôi	queryProjects
+read	Mình đang tham gia những dự án nào	queryProjects
+read	Tiến độ dự án 2 tới đâu rồi	getProjectStatus
+read	Dự án 2 có những ai?	queryProjectMembers,smartQuery
+read	Sprint hiện tại còn bao nhiêu task	getSprintsByProject,queryTasks,smartQuery
+read	Tôi có thông báo nào chưa đọc?	getMyNotifications
+read	Có ai nhắn gì cho tôi không?	getMyNotifications,getChannelMessages,searchChatMessages,queryProjects
+read	Cuộc họp gần nhất nói về gì?	listProjectMeetings,summarizeMeeting
+read	Đề cương đồ án ghi gì về bảo mật?	searchProjectKnowledge
+read	Kỹ năng của tôi là gì?	getMySkills
+read	Dự án 2 có file pdf nào	listProjectFiles,searchProjectFiles
+read	Giao task 65 cho Minh được không?	getTaskDetails
+read	Đừng gán task 65 cho Minh	getTaskDetails
+read	Đừng xóa task 12 nữa	getTaskDetails
+read	Cho tôi biết ai làm task 65	getTaskDetails
+read	Task 65 đã hoàn thành chưa?	getTaskDetails
+read	Vì sao hạn task 65 bị lùi 2 ngày?	getTaskDetails
+write	Phân công giúp mình việc thiết kế API thanh toán	queryProjects,queryTasks
+write	Tạo task viết báo cáo trong dự án 2	createTask
+write	Giao task 65 cho Minh	assignTaskToMemberByName,assignTaskToMember
+write	Đổi người khác cho task 65	recommendTaskAssignmentCandidates
+write	Cho Minh làm task 65 đi	assignTaskToMemberByName,assignTaskToMember
+write	Chuyển task 65 sang đang làm	updateTaskStatus
+write	Chuyển task 65 sang hoàn thành	submitTaskWork
+write	Đánh dấu task 65 là xong	submitTaskWork
+write	Dời hạn task 65 sang thứ sáu	patchTask
+write	Hạn task 65 lùi 2 ngày nha	patchTask
+write	Thêm subtask cho việc này	createTask
+write	Reassign task 65 to Minh	assignTaskToMemberByName,assignTaskToMember
+write	Xóa task 65	deleteTask
+write	Bình luận vào task 65: đã xong phần API	createTaskComment
+write	Gợi ý rồi gán luôn cho task 65	recommendAndAssignTask
+write	Đặt lịch họp sprint review 9h sáng mai	scheduleMeeting
+write	Tạo cho mình dự án mới tên Alpha	createProject
+write	Form edits require a new write preview. They do not approve any previous action.\nStructured form response\nForm Title: Tạo task mới\nIntent: createTask\nUse this information to continue the previous user request.\nFields:\n- projectId: 2\n- title: Viết báo cáo\n- description: \n- priority: HIGH\n- dueDate: 2027-01-10	createTask
+write	Form edits require a new write preview. They do not approve any previous action.\nStructured form response\nForm Title: Tạo dự án mới\nIntent: createProject\nUse this information to continue the previous user request.\nFields:\n- projectName: Alpha\n- description: Dự án thử	createProject
+write	Form edits require a new write preview. They do not approve any previous action.\nStructured form response\nForm Title: Tạo sprint mới\nIntent: createSprint\nUse this information to continue the previous user request.\nFields:\n- name: Sprint 8\n- startDate: 2027-01-05\n- endDate: 2027-01-19\n- goal: Xong thanh toán	createSprint
+read	Task assignment requirements form\nProject ID: 2\nMode: recommend suitable assignees only; do not assign yet.\nUse real TaskPilot tools and process every task below.\nCall recommendTaskAssignmentCandidates for each task.\nLeave missing requirements unspecified so the tool can use neutral skill fit.\nTasks:\n- Task 65: requiredSkills="Java", difficulty=5	recommendTaskAssignmentCandidates
+write	Task assignment requirements form\nProject ID: 2\nMode: recommend a suitable assignee and prepare each assignment for confirmation.\nUse real TaskPilot tools and process every task below.\nCall recommendAndAssignTask for each task and show its confirmation.\nLeave missing requirements unspecified so the tool can use neutral skill fit.\nTasks:\n- Task 65: requiredSkills="Java", difficulty=5	recommendAndAssignTask
+open	Cho mình hỏi Scrum là gì?	
+open	Giải thích Kanban cho mình	
+open	Cho mình vài mẹo quản lý thời gian	
+open	Viết giúp mình một đoạn giới thiệu bản thân ngắn gọn	
+open	Sự khác nhau giữa Scrum và Kanban	
+open	Agile là gì?	
+open	Hôm nay là thứ mấy?	
+open	Dịch câu này sang tiếng Anh: chúc mừng năm mới	
+open	Tóm tắt lại câu trả lời trên	
+open	Bạn là ai?	
+open	Bạn làm được những gì?	
+smalltalk	Xin chào	
+smalltalk	Hi	
+smalltalk	Chào buổi sáng bạn nhé	
+smalltalk	Cảm ơn bạn	
+smalltalk	Em cảm ơn nhiều ạ	
+smalltalk	Ok cảm ơn nha	
+smalltalk	Tạm biệt	

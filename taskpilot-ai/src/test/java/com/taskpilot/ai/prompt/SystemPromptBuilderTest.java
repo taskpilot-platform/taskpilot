@@ -47,11 +47,15 @@ class SystemPromptBuilderTest {
     }
 
     @Test
-    void bothExecutorPromptsExplainProjectScopedDocumentRetrieval() {
+    void everyToolPromptExplainsDocumentRetrievalAndHowATaskIsFinished() {
         when(userProfilePort.findLiteById(7L)).thenReturn(Optional.empty());
         when(heuristicConfigProvider.getCurrentMode()).thenReturn("BALANCED");
         String master = promptBuilder.buildSystemPrompt(7L);
-        for (String prompt : List.of(master, promptBuilder.buildCompactSystemPrompt(master))) {
+        for (String prompt : List.of(master, promptBuilder.buildCompactSystemPrompt(master),
+                promptBuilder.buildAssistSystemPrompt(master))) {
+            // updateTaskStatus rejects DONE, so no prompt may recommend it for finished work
+            assertTrue(prompt.contains("submit an IN_PROGRESS task with submitTaskWork"));
+            assertFalse(prompt.contains("TODO, IN_PROGRESS, DONE)"));
             assertTrue(prompt.contains("searchProjectKnowledge"));
             assertTrue(prompt.contains("queryProjects"));
             assertTrue(prompt.contains("projectId"));
