@@ -7,6 +7,7 @@ import com.taskpilot.ai.service.AutoAssignmentService;
 import com.taskpilot.ai.service.PendingAiActionService;
 import com.taskpilot.ai.service.SmartQueryService;
 import com.taskpilot.ai.service.ToolCallingRegistryService;
+import com.taskpilot.ai.streaming.tool.ConfirmationBlockParser;
 import com.taskpilot.contracts.aiquery.dto.TaskDetailDto;
 import com.taskpilot.contracts.aiquery.port.out.MemberAnalyticsPort;
 import com.taskpilot.contracts.aiquery.port.out.ProjectInsightsPort;
@@ -24,6 +25,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -73,6 +76,38 @@ class ToolArgumentHandlingTest {
         assertThat(registry.execute(request)).contains("confirmationRequired");
         ToolExecutionContext.set(new ToolExecutionContext.Context(USER_ID, 11L, "called by the application itself"));
         assertThat(registry.execute(request)).contains("confirmationRequired");
+    }
+
+    @Test
+    void aForgottenSprintIsNotTakenForTheBacklog() {
+        String forgotten = execute("assignTaskToSprint", "{\"taskId\":5,\"expectedTaskVersion\":1}");
+        String backlog = execute("assignTaskToSprint", "{\"taskId\":5,\"sprintId\":null,\"expectedTaskVersion\":1}");
+
+        assertThat(forgotten).contains("sprintId").doesNotContain("confirmationRequired");
+        assertThat(backlog).contains("confirmationRequired");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"expectedTaskVersion\":1}", "{\"taskId\":null,\"expectedTaskVersion\":1}", "not json"})
+    void aMissingRequiredArgumentIsNamedInsteadOfProposed(String arguments) {
+        assertThat(execute("deleteTask", arguments)).contains("Missing required argument").contains("taskId")
+                .doesNotContain("confirmationRequired");
+    }
+
+    /** With the arguments the real tool puts into a proposal, among them a request ID of its own. */
+    @Test
+    void realProposalsForDifferentTasksKeepTheirOwnCards() {
+        ConfirmationBlockParser parser = new ConfirmationBlockParser(new ObjectMapper().findAndRegisterModules());
+        List<Map<String, Object>> events = Stream.of("Viết báo cáo", "Làm slide", "Làm slide")
+                .map(title -> execute("createTask", "{\"projectId\":2,\"title\":\"" + title + "\"}"))
+                .map(output -> Map.<String, Object>of("confirmation", parser.parseConfirmationPayload(output).orElseThrow()))
+                .toList();
+
+        assertThat(parser.appendTaskPilotBlocks("", events).split("```taskpilot-confirm")).hasSize(3);
+    }
+
+    private String execute(String tool, String arguments) {
+        return registry.execute(ToolExecutionRequest.builder().id("1").name(tool).arguments(arguments).build());
     }
 
     private JsonNode call(String tool, String arguments) throws Exception {

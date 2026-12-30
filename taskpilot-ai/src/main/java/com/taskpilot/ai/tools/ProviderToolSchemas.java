@@ -49,8 +49,12 @@ public final class ProviderToolSchemas {
     }
 
     private static boolean acceptsNull(String tool, String parameter, JsonObjectSchema declared) {
-        return declared.required() == null || !declared.required().contains(parameter)
-                || REQUIRED_BUT_NULLABLE.contains(tool + "." + parameter);
+        return declared.required() == null || !declared.required().contains(parameter) || nullHasMeaning(tool, parameter);
+    }
+
+    /** True for a required argument that may be null on purpose, as opposed to one the model forgot. */
+    public static boolean nullHasMeaning(String tool, String parameter) {
+        return REQUIRED_BUT_NULLABLE.contains(tool + "." + parameter);
     }
 
     private static JsonSchemaElement orNull(JsonSchemaElement schema) {

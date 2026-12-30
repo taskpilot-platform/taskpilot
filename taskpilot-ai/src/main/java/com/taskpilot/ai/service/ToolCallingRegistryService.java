@@ -1,5 +1,6 @@
 package com.taskpilot.ai.service;
 
+import com.taskpilot.ai.tools.ProviderToolSchemas;
 import com.taskpilot.ai.tools.TaskPilotAiTools;
 import com.taskpilot.ai.tools.ToolExecutionContext;
 import com.taskpilot.ai.tools.selection.ToolSelectionPolicy;
@@ -332,23 +333,34 @@ public class ToolCallingRegistryService {
         Long sessionId = ctx != null ? ctx.sessionId() : null;
 
         try {
+            if (ctx != null && ctx.allowedTools() != null) {
+                if (!ctx.allowedTools().contains(toolName)) {
+                    log.warn("[AI Tools] Tool {} is not allowed in this turn. Allowed tools: {}", toolName, ctx.allowedTools());
+                    throw new IllegalArgumentException("Tool '" + toolName + "' is not available in the current context. You must only call tools that were explicitly provided in the 'tools' parameter. Available tools: " + ctx.allowedTools());
+                }
+            }
+
             String args = request.arguments();
             if (args != null) {
                 String trimmed = args.trim();
                 boolean isJsonObj = trimmed.startsWith("{") && trimmed.endsWith("}");
                 if (!isJsonObj) {
                     log.warn("[AI Tools] Tool {} arguments is not a valid JSON object: '{}'. Overriding with '{}'", toolName, args, "{}");
-                    args = "{}";
-                } else {
-                    try {
-                        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-                        java.util.Map<String, Object> map = mapper.readValue(trimmed, new com.fasterxml.jackson.core.type.TypeReference<java.util.Map<String, Object>>() {});
-                        normalizeToolArguments(toolName, map);
-                        map.values().removeIf(java.util.Objects::isNull);
-                        args = mapper.writeValueAsString(map);
-                    } catch (Exception e) {
-                        log.warn("[AI Tools] Failed to normalize arguments for {}: {}", toolName, e.getMessage());
+                    trimmed = "{}";
+                }
+                try {
+                    com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+                    java.util.Map<String, Object> map = mapper.readValue(trimmed, new com.fasterxml.jackson.core.type.TypeReference<java.util.Map<String, Object>>() {});
+                    normalizeToolArguments(toolName, map);
+                    List<String> missing = missingArguments(toolName, map);
+                    if (!missing.isEmpty()) {
+                        return "Tool execution failed: Missing required argument(s) for " + toolName + ": " + String.join(", ", missing)
+                                + ". Look the value up with a query tool, or ask the user.";
                     }
+                    map.values().removeIf(java.util.Objects::isNull);
+                    args = mapper.writeValueAsString(map);
+                } catch (Exception e) {
+                    log.warn("[AI Tools] Failed to normalize arguments for {}: {}", toolName, e.getMessage());
                 }
 
                 request = dev.langchain4j.agent.tool.ToolExecutionRequest.builder()
@@ -359,13 +371,6 @@ public class ToolCallingRegistryService {
             }
 
             final String finalArgs = request.arguments() != null ? request.arguments() : "";
-
-            if (ctx != null && ctx.allowedTools() != null) {
-                if (!ctx.allowedTools().contains(toolName)) {
-                    log.warn("[AI Tools] Tool {} is not allowed in this turn. Allowed tools: {}", toolName, ctx.allowedTools());
-                    throw new IllegalArgumentException("Tool '" + toolName + "' is not available in the current context. You must only call tools that were explicitly provided in the 'tools' parameter. Available tools: " + ctx.allowedTools());
-                }
-            }
 
             AiToolResultCache.Key cacheKey = null;
             if (accessPolicy != null) {
@@ -404,6 +409,16 @@ public class ToolCallingRegistryService {
             log.error("[AI Tools] Tool execution failed for {}: {}", toolName, ex.getMessage(), ex);
             return "Tool execution failed: " + ex.getMessage();
         }
+    }
+
+    /** Required arguments the model left out. A null is only an answer where the tool gives it a meaning. */
+    private List<String> missingArguments(String toolName, Map<String, Object> args) {
+        return toolSpecificationsByName(toolName).stream()
+                .filter(specification -> specification.parameters() != null)
+                .flatMap(specification -> specification.parameters().required().stream())
+                .filter(name -> !args.containsKey(name)
+                        || (args.get(name) == null && !ProviderToolSchemas.nullHasMeaning(toolName, name)))
+                .toList();
     }
 
     private static final com.fasterxml.jackson.databind.ObjectMapper COMPACT_MAPPER = com.fasterxml.jackson.databind.json.JsonMapper.builder()

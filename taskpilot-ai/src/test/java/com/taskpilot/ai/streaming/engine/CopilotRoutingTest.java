@@ -1,6 +1,7 @@
 package com.taskpilot.ai.streaming.engine;
 
 import com.taskpilot.ai.streaming.testutil.CopilotEngineRig;
+import com.taskpilot.ai.tools.selection.ToolSelectionPolicy;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
@@ -76,7 +77,8 @@ class CopilotRoutingTest {
     void aQuestionAboutTheWorkspaceGetsAToolThatCanAnswerIt(String question, List<String> tools) throws Exception {
         CopilotEngineRig rig = answerInWords(question);
 
-        assertThat(rig.offeredTools(0)).containsAnyElementsOf(tools);
+        assertThat(rig.offeredTools(0)).containsAnyElementsOf(tools)
+                .hasSizeLessThanOrEqualTo(ToolSelectionPolicy.EXPANDED_MAX_TOOLS);
         assertThat(writeTools(rig)).isEmpty();
     }
 
@@ -132,7 +134,8 @@ class CopilotRoutingTest {
     void aGoAheadCarriesOutTheAssignmentJustDiscussed(String goAhead) throws Exception {
         CopilotEngineRig rig = answerInWords(goAhead, SUGGESTION_FOR_TASK_65);
 
-        assertThat(rig.offeredTools(0)).contains("assignTaskToMemberByName", "assignTaskToMember");
+        assertThat(rig.offeredTools(0)).contains("assignTaskToMemberByName", "assignTaskToMember")
+                .hasSizeLessThanOrEqualTo(ToolSelectionPolicy.EXPANDED_MAX_TOOLS);
         assertThat(rig.requests.getFirst().messages().toString()).contains("Task 65");
     }
 
