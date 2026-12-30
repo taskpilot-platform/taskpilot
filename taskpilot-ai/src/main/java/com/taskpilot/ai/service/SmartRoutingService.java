@@ -426,9 +426,8 @@ public class SmartRoutingService {
         boolean hasExecutionIntent = containsAny(normalized, List.of(
                 "thuc hien", "tien hanh", "ap dung", "lam di", "cap nhat", "xong gan",
                 "gan luon", "assign it", "immediately", "execute", "apply", "do it"));
-        boolean hasConcreteTask = normalized.matches(".*\\btask\\s*\\d+\\b.*")
-                || normalized.matches(".*\\btaskid\\s*\\d+\\b.*");
-        boolean hasSpecificTarget = normalized.matches(".*\\b(cho|to)\\s+(?!ai\\b)[a-z0-9]+\\b.*");
+        boolean hasConcreteTask = CONCRETE_TASK_PATTERN.matcher(normalized).find();
+        boolean hasSpecificTarget = ASSIGNMENT_TARGET_PATTERN.matcher(normalized).find();
 
         return hasAssignmentIntent && (hasExecutionIntent || hasConcreteTask || hasSpecificTarget);
     }
@@ -914,6 +913,12 @@ public class SmartRoutingService {
                     + "(?:\\s+(?:ban|em|anh|chi|minh|toi|tui|copilot|taskpilot|bot|moi nguoi|cac|nhe|nha|nhi|a|ah|oi|nhieu|rat|lam"
                     + "|buoi|sang|trua|chieu|ngay|moi|tot lanh|da|giup|do|vi|xin chao|chao|hello|hi|cam on|thanks)){0,12}");
 
+    private static final java.util.regex.Pattern CONCRETE_TASK_PATTERN =
+            java.util.regex.Pattern.compile("\\btask(?:id)? ?\\d+\\b");
+
+    private static final java.util.regex.Pattern ASSIGNMENT_TARGET_PATTERN =
+            java.util.regex.Pattern.compile("\\b(?:cho|to) (?!ai\\b)[a-z0-9]");
+
     private static final List<String> ASSIGNMENT_WORDS = List.of(
             "phan cong", "giao task", "giao viec", "giao cho", "gan task", "gan viec", "gan cho", "gan luon",
             "chia viec", "assign", "reassign", "assignment", "assignee");
@@ -977,9 +982,9 @@ public class SmartRoutingService {
 
     /** Forms sent by the chat window. What they are for stands before anything the user typed into them. */
     private static final java.util.regex.Pattern FORM_PATTERN = java.util.regex.Pattern.compile(
-            "\\A(?:Form edits require [^\\n]*\\n)?Structured form response\\n(?:Form Title: [^\\n]*\\n)?Intent: (\\w+)");
+            "^(?:Form edits require [^\\n]*\\n)?Structured form response\\n(?:Form Title: [^\\n]*\\n)?Intent: (\\w+)");
     private static final java.util.regex.Pattern ASSIGNMENT_FORM_PATTERN = java.util.regex.Pattern.compile(
-            "\\ATask assignment requirements form\\n[^\\n]*\\nMode: recommend a suitable assignee and prepare ");
+            "^Task assignment requirements form\\n[^\\n]*\\nMode: recommend a suitable assignee and prepare ");
 
     private static final java.util.regex.Pattern NEGATED_WRITE_PATTERN = java.util.regex.Pattern.compile(
             "\\b(" + DONT + "|khong|khong duoc|khong can|khong nen|chua can|chua muon|chua nen|do not|don t|never)\\s+(?:[a-z0-9]+\\s+){0,2}"

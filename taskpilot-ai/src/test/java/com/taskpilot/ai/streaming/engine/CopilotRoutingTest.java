@@ -370,7 +370,7 @@ class CopilotRoutingTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"hi ", "ok ", "ok lam ", "danh sach "})
+    @ValueSource(strings = {"hi ", "ok ", "ok lam ", "danh sach ", "phan cong task9b ", "giao cho 0b ", "Form edits require "})
     void aVeryLongRepetitiveMessageIsStillRouted(String part) throws Exception {
         assertThat(answerInWords(part.repeat(3000)).finalAnswer()).isEqualTo(ANSWER);
     }
