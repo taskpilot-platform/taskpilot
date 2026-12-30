@@ -3,6 +3,7 @@ package com.taskpilot.projects.chat.config;
 import com.taskpilot.contracts.realtime.RealtimeAccessDecision;
 import com.taskpilot.contracts.realtime.RealtimeAccessDenyReason;
 import com.taskpilot.contracts.realtime.RealtimeAccessPort;
+import com.taskpilot.projects.chat.service.ProjectChatBroadcaster;
 import com.taskpilot.projects.common.repository.TeamChatRoomMemberRepository;
 import com.taskpilot.projects.realtime.RealtimeSubscriptionRegistry;
 import lombok.RequiredArgsConstructor;
@@ -76,7 +77,10 @@ public class StompOutboundAuthorizationInterceptor implements ChannelInterceptor
                 return emptyClosedSessionHeartbeat(simpSessionId);
             }
 
-            RealtimeAccessDecision decision = realtimeAccessPort.evaluateProjectAccess(projectId, subscription.context());
+            RealtimeAccessDecision decision = ProjectChatBroadcaster.decisionFor(message, subscription.context());
+            if (decision == null) {
+                decision = realtimeAccessPort.evaluateProjectAccess(projectId, subscription.context());
+            }
             if (!decision.allowed()) {
                 log.debug("Dropping unauthorized STOMP MESSAGE projectId={} userId={} sessionId={} reason={}",
                         projectId, subscription.context().userId(), simpSessionId, decision.denyReason());

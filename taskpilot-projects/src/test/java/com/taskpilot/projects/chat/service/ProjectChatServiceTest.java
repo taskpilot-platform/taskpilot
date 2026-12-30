@@ -19,7 +19,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
 
 import java.util.List;
 import java.util.Optional;
@@ -44,7 +43,7 @@ class ProjectChatServiceTest {
     private UserProfilePort userProfilePort;
 
     @Mock
-    private SimpMessagingTemplate messagingTemplate;
+    private ProjectChatBroadcaster broadcaster;
 
     @InjectMocks
     private ProjectChatService projectChatService;
@@ -76,7 +75,7 @@ class ProjectChatServiceTest {
 
         verify(projectSecurityService).requireActiveProject(projectId);
         verify(projectSecurityService).validateMember(projectId, userId);
-        verify(messagingTemplate).convertAndSend(eq("/topic/projects/5/chat"), eq(response));
+        verify(broadcaster).broadcast(projectId, response);
     }
 
     @Test

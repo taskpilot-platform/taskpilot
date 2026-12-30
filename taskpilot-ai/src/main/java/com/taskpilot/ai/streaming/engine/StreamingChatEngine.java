@@ -850,7 +850,7 @@ public class StreamingChatEngine {
                     }
                     log.info("[Multi-Agent] Chặng 3: Executor finished. Forwarding result to Communicator for streaming...");
                     if (session.getTitle() == null || session.getTitle().isBlank()) {
-                        postProcessor.generateSessionTitleViaGemmaAsync(session, userInput, rawResponseText);
+                        postProcessor.generateSessionTitleAsync(session, userInput, rawResponseText);
                     }
                     try {
                         emitter.send(SseEmitter.event().id(clientMessageId).name("status").data("🟢 Hoàn tất truy xuất! Đang tổng hợp kết quả..."));
@@ -880,7 +880,7 @@ public class StreamingChatEngine {
                 turn.cancelTurnDeadline();
 
                 if (session.getTitle() == null || session.getTitle().isBlank()) {
-                    postProcessor.generateSessionTitleViaGemmaAsync(session, userInput, rawResponseText);
+                    postProcessor.generateSessionTitleAsync(session, userInput, rawResponseText);
                 }
 
                 List<Map<String, Object>> summariesSnapshot = turn.snapshotToolCallSummaries();

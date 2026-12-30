@@ -11,20 +11,28 @@ import com.taskpilot.contracts.user.dto.UserSessionRevokedEvent;
 import com.taskpilot.infrastructure.exception.BusinessException;
 import com.taskpilot.projects.chat.config.StompOutboundAuthorizationInterceptor;
 import com.taskpilot.projects.chat.config.StompWebSocketSessionTracker;
+import com.taskpilot.projects.chat.dto.ChatMessageResponse;
+import com.taskpilot.projects.chat.service.ProjectChatBroadcaster;
 import com.taskpilot.projects.tasks.dto.TaskCommentDto;
 import com.taskpilot.projects.tasks.service.TaskCommentRealtimeService;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
+import org.springframework.messaging.MessageHeaders;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.SimpMessageType;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.messaging.support.MessageBuilder;
+import org.springframework.messaging.support.NativeMessageHeaderAccessor;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -35,6 +43,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -149,6 +158,58 @@ class P4RealtimeRegistryAndSseTest {
     }
 
     @Test
+    void chatBroadcast_isAuthorizedOnceForAllListenersAndLateListenersOnTheirOwn() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-11-17T00:00:00Z"));
+        StompWebSocketSessionTracker tracker = mock(StompWebSocketSessionTracker.class);
+        RealtimeAccessPort accessPort = mock(RealtimeAccessPort.class);
+        SimpMessagingTemplate template = mock(SimpMessagingTemplate.class);
+        RealtimeSubscriptionRegistry registry = new RealtimeSubscriptionRegistry(tracker, accessPort, clock, 4, 4);
+        StompOutboundAuthorizationInterceptor outbound = new StompOutboundAuthorizationInterceptor(registry, accessPort);
+        RealtimeAccessContext member = ctx(10L, UUID.randomUUID(), clock.instant().plusSeconds(300));
+        RealtimeAccessContext removed = ctx(11L, UUID.randomUUID(), clock.instant().plusSeconds(300));
+        RealtimeAccessContext elsewhere = ctx(12L, UUID.randomUUID(), clock.instant().plusSeconds(300));
+        RealtimeAccessContext late = ctx(13L, UUID.randomUUID(), clock.instant().plusSeconds(300));
+        Map.of("ws-member", member, "ws-member-2", member, "ws-removed", removed, "ws-elsewhere", elsewhere)
+                .forEach(registry::registerSession);
+        List.of("ws-member", "ws-member-2", "ws-removed").forEach(id -> registry.registerSubscription(id, "chat", 55L));
+        registry.registerSubscription("ws-elsewhere", "chat", 56L);
+        when(accessPort.evaluateProjectAccess(55L, Set.of(member, removed))).thenReturn(Map.of(
+                member, RealtimeAccessDecision.allow(),
+                removed, RealtimeAccessDecision.deny(RealtimeAccessDenyReason.PROJECT_ACCESS_REVOKED, "Removed")));
+
+        new ProjectChatBroadcaster(template, registry, accessPort).broadcast(55L, ChatMessageResponse.builder().id(1L).build());
+
+        ArgumentCaptor<MessageHeaders> headers = ArgumentCaptor.forClass(MessageHeaders.class);
+        verify(template).convertAndSend(eq("/topic/projects/55/chat"), any(Object.class), headers.capture());
+        assertThat(headers.getValue()).doesNotContainKey(NativeMessageHeaderAccessor.NATIVE_HEADERS);
+        assertThat(deliver(outbound, "ws-member", headers.getValue())).isEqualTo(SimpMessageType.MESSAGE);
+        assertThat(deliver(outbound, "ws-member-2", headers.getValue())).isEqualTo(SimpMessageType.MESSAGE);
+        assertThat(deliver(outbound, "ws-removed", headers.getValue())).isEqualTo(SimpMessageType.HEARTBEAT);
+        verify(tracker).closeSession("ws-removed", RealtimeAccessDenyReason.PROJECT_ACCESS_REVOKED);
+        verify(accessPort, never()).evaluateProjectAccess(anyLong(), any(RealtimeAccessContext.class));
+
+        // Subscribed after the check: there is no decision for this listener, so it is checked on its own.
+        registry.registerSession("ws-late", late);
+        registry.registerSubscription("ws-late", "chat", 55L);
+        when(accessPort.evaluateProjectAccess(55L, late))
+                .thenReturn(RealtimeAccessDecision.deny(RealtimeAccessDenyReason.SESSION_REVOKED, "Revoked"));
+        assertThat(deliver(outbound, "ws-late", headers.getValue())).isEqualTo(SimpMessageType.HEARTBEAT);
+        verify(accessPort).evaluateProjectAccess(55L, late);
+    }
+
+    /** Hands the interceptor what the simple broker creates for one session and returns the type of what is left. */
+    private static SimpMessageType deliver(StompOutboundAuthorizationInterceptor outbound, String sessionId, MessageHeaders broadcast) {
+        SimpMessageHeaderAccessor accessor = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
+        accessor.setSessionId(sessionId);
+        accessor.setSubscriptionId("chat");
+        accessor.setDestination("/topic/projects/55/chat");
+        accessor.copyHeadersIfAbsent(broadcast);
+        Message<?> sent = outbound.preSend(
+                MessageBuilder.createMessage(new byte[]{1}, accessor.getMessageHeaders()), mock(MessageChannel.class));
+        return SimpMessageHeaderAccessor.getMessageType(sent.getHeaders());
+    }
+
+    @Test
     void commentRealtimeService_checksInitialPayloadHeartbeatExpiryBoundsAndEvents() {
         MutableClock clock = new MutableClock(Instant.parse("2026-11-17T00:00:00Z"));
         RealtimeAccessPort accessPort = mock(RealtimeAccessPort.class);
@@ -168,7 +229,7 @@ class P4RealtimeRegistryAndSseTest {
                 .isInstanceOf(BusinessException.class);
 
         // Allow subscribe and check per-user bound=2
-        when(accessPort.evaluateProjectAccess(anyLong(), any())).thenReturn(RealtimeAccessDecision.allow());
+        when(accessPort.evaluateProjectAccess(anyLong(), any(RealtimeAccessContext.class))).thenReturn(RealtimeAccessDecision.allow());
         SseEmitter e1 = service.subscribe(5L, 99L, c1);
         SseEmitter e2 = service.subscribe(5L, 99L, c2);
         assertThat(e1).isNotNull();

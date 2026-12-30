@@ -5,6 +5,9 @@ import com.taskpilot.infrastructure.config.security.JwtTokenBlocklistService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import java.util.Collection;
+import java.util.Set;
+
 /**
  * Infrastructure adapter exposing JWT {@code jti} blocklist state to {@link RealtimeTokenBlocklistPort}.
  */
@@ -17,5 +20,10 @@ public class RealtimeJwtBlocklistAdapter implements RealtimeTokenBlocklistPort {
     @Override
     public boolean isTokenRevoked(String tokenId) {
         return jwtTokenBlocklistService != null && jwtTokenBlocklistService.isJtiRevoked(tokenId);
+    }
+
+    @Override
+    public Set<String> findRevokedTokens(Collection<String> tokenIds) {
+        return jwtTokenBlocklistService != null ? jwtTokenBlocklistService.findRevoked(tokenIds) : Set.of();
     }
 }

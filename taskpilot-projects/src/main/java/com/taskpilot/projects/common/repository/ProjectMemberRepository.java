@@ -2,6 +2,7 @@ package com.taskpilot.projects.common.repository;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -63,6 +64,11 @@ public interface ProjectMemberRepository extends JpaRepository<ProjectMemberEnti
         Optional<ProjectMemberEntity> findByProjectIdAndUserId(Long projectId, Long userId);
 
         boolean existsByProjectIdAndUserId(Long projectId, Long userId);
+
+        @Meta(comment = "ProjectMemberRepository.findMemberIdsAmong")
+        @Query("SELECT pm.userId FROM ProjectMemberEntity pm "
+                        + "WHERE pm.projectId = :projectId AND pm.userId IN :userIds")
+        Set<Long> findMemberIdsAmong(@Param("projectId") Long projectId, @Param("userIds") java.util.Collection<Long> userIds);
 
         @Meta(comment = "ProjectMemberRepository.countMembers")
         @Query("SELECT COUNT(pm) FROM ProjectMemberEntity pm WHERE pm.projectId = :projectId")

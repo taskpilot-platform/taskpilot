@@ -8,7 +8,6 @@ import com.taskpilot.projects.common.repository.*;
 import com.taskpilot.projects.common.service.ProjectSecurityService;
 import com.taskpilot.projects.meetings.service.*;
 import org.junit.jupiter.api.Test;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -22,12 +21,12 @@ class P3CollaborationScopeTest {
         var files = mock(ProjectFileRepository.class);
         var security = mock(ProjectSecurityService.class);
         var profiles = mock(UserProfilePort.class);
-        var broker = mock(SimpMessagingTemplate.class);
-        var service = new ProjectChatService(messages, files, security, profiles, broker);
+        var broadcaster = mock(ProjectChatBroadcaster.class);
+        var service = new ProjectChatService(messages, files, security, profiles, broadcaster);
         assertThrows(BusinessException.class, () -> service.sendMessage(1L,
                 new CurrentActor(7L,"a@example.com","USER",0L),
                 new SendChatMessageRequest("attachment", "FILE", 99L)));
-        verifyNoInteractions(messages, profiles, broker);
+        verifyNoInteractions(messages, profiles, broadcaster);
     }
 
     @Test
@@ -51,7 +50,7 @@ class P3CollaborationScopeTest {
     @Test void legacyForeignAttachmentDoesNotExposeItsFilenameInHistory() {
         var messages=mock(ProjectChatMessageRepository.class);var files=mock(ProjectFileRepository.class);
         var profiles=mock(UserProfilePort.class);
-        var service=new ProjectChatService(messages,files,mock(ProjectSecurityService.class),profiles,mock(SimpMessagingTemplate.class));
+        var service=new ProjectChatService(messages,files,mock(ProjectSecurityService.class),profiles,mock(ProjectChatBroadcaster.class));
         var page=org.springframework.data.domain.PageRequest.of(0,20);
         var msg=com.taskpilot.projects.common.entity.ProjectChatMessageEntity.builder()
             .id(8L).projectId(1L).senderId(7L).content("legacy").fileId(99L).build();

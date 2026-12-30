@@ -5,6 +5,7 @@ import com.taskpilot.contracts.user.dto.SessionAuthStateDto;
 import com.taskpilot.contracts.user.dto.SessionWithAccountDto;
 import com.taskpilot.contracts.user.port.out.AccountAuthStatePort;
 import com.taskpilot.contracts.user.port.out.SessionAuthStatePort;
+import com.taskpilot.users.common.entity.RefreshTokenEntity;
 import com.taskpilot.users.common.entity.UserEntity;
 import com.taskpilot.users.common.enums.AccountLifecycle;
 import com.taskpilot.users.common.enums.UserStatus;
@@ -20,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * Authoritative persistence adapter backing {@link AccountAuthStatePort} and {@link SessionAuthStatePort}.
@@ -68,6 +70,13 @@ public class AccountAuthStateAdapter implements AccountAuthStatePort, SessionAut
 
     @Override
     @Transactional
+    public Map<Long, AccountAuthStateDto> findAccountsForShare(Collection<Long> userIds) {
+        return userIds.isEmpty() ? Map.of() : userRepository.findAllByIdForShare(userIds).stream()
+                .collect(Collectors.toMap(UserEntity::getId, AccountAuthStateAdapter::toAccountDto));
+    }
+
+    @Override
+    @Transactional
     public Map<Long, AccountAuthStateDto> lockAndLoadByIds(Collection<Long> userIds) {
         Map<Long, AccountAuthStateDto> result = new LinkedHashMap<>();
         if (userIds == null || userIds.isEmpty()) {
@@ -108,6 +117,13 @@ public class AccountAuthStateAdapter implements AccountAuthStatePort, SessionAut
         }
         return refreshTokenRepository.findBySessionIdForUpdate(sessionId)
                 .map(AccountAuthStateAdapter::toSessionDto);
+    }
+
+    @Override
+    @Transactional
+    public Map<UUID, SessionAuthStateDto> findSessionsForShare(Collection<UUID> sessionIds) {
+        return sessionIds.isEmpty() ? Map.of() : refreshTokenRepository.findAllBySessionIdForShare(sessionIds).stream()
+                .collect(Collectors.toMap(RefreshTokenEntity::getSessionId, AccountAuthStateAdapter::toSessionDto));
     }
 
     private static SessionAuthStateDto toSessionDto(com.taskpilot.users.common.entity.RefreshTokenEntity session) {

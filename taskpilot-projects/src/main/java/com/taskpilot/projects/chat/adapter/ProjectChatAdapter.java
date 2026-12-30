@@ -7,6 +7,7 @@ import com.taskpilot.contracts.workspace.chat.ChatSearchCriteria;
 import com.taskpilot.contracts.workspace.chat.ProjectChatPort;
 import com.taskpilot.infrastructure.exception.BusinessException;
 import com.taskpilot.projects.chat.dto.ChatMessageResponse;
+import com.taskpilot.projects.chat.service.ProjectChatBroadcaster;
 import com.taskpilot.projects.common.entity.ProjectChatMessageEntity;
 import com.taskpilot.projects.common.entity.ProjectFileEntity;
 import com.taskpilot.projects.common.entity.ProjectMemberEntity;
@@ -20,7 +21,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -45,7 +45,7 @@ public class ProjectChatAdapter implements ProjectChatPort {
     private final ProjectFileRepository projectFileRepository;
     private final ProjectSecurityService projectSecurityService;
     private final UserProfilePort userProfilePort;
-    private final SimpMessagingTemplate messagingTemplate;
+    private final ProjectChatBroadcaster broadcaster;
 
     @Override
     @Transactional(readOnly = true)
@@ -162,7 +162,7 @@ public class ProjectChatAdapter implements ProjectChatPort {
                 saved, senderName, null, senderAvatarUrl, null);
 
         try {
-            messagingTemplate.convertAndSend("/topic/projects/" + projectId + "/chat", response);
+            broadcaster.broadcast(projectId, response);
             log.info("Broadcasted announcement {} to project {}", saved.getId(), projectId);
         } catch (Exception e) {
             log.warn("Failed to broadcast announcement over WebSocket: {}", e.getMessage());
