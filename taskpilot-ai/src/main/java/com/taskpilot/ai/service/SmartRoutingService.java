@@ -444,13 +444,13 @@ public class SmartRoutingService {
      */
     public boolean expectsToolCall(String userMessage, List<ChatMessage> history) {
         String normalized = normalize(stripQuotedPayloads(userMessage));
-        if (NEGATED_WRITE_PATTERN.matcher(normalized).find()) {
+        if (formTool(userMessage) == null && NEGATED_WRITE_PATTERN.matcher(normalized).find()) {
             return false;
         }
         return isWriteIntent(userMessage)
                 || isPendingActionConfirmation(userMessage, normalized)
                 || continuesAssignment(userMessage, history)
-                || RECORD_LOOKUP_PATTERN.matcher(normalized).find();
+                || (RECORD_LOOKUP_PATTERN.matcher(normalized).find() && !INQUIRY_FRAME_PATTERN.matcher(normalized).find());
     }
 
     /** The last answer and the message it replied to: without system prompt, tool data and the current message. */
@@ -934,8 +934,25 @@ public class SmartRoutingService {
                     + "|\\b" + RECORD_NOUNS + "\\b(?:\\s+[a-z0-9]+){0,4}\\s+cua\\s+(?:toi|minh|tui|em)\\b"
                     + "|\\bmy\\s+" + RECORD_NOUNS + "\\b");
 
+    /** Without its accents "đừng" (don't) reads like "đúng" (right), as in "đúng rồi, gán luôn đi". */
+    private static final String DONT = "dung(?!\\s+(?:roi|vay|the|la|han)\\b)";
+
+    private static final java.util.regex.Pattern REFUSAL_PATTERN = java.util.regex.Pattern.compile(
+            "^(?:[a-z0-9]+\\s+){0,2}(?:" + DONT + "|huy|cancel|bo qua|de sau|khong can|khong muon)\\b|^khoan\\b"
+                    + "|^(?:thoi|khong|ko|no)(?:\\s+(?:thoi|can|nua|dau|nhe|nha|a|bo|di|em|ban|cam on)){0,6}$");
+
+    /** A change asked for politely. Deleting is left out: "xóa ... được không?" asks whether it is allowed. */
+    private static final java.util.regex.Pattern POLITE_CHANGE_PATTERN = java.util.regex.Pattern.compile(
+            "\\b(?:doi|sua|them|dat|chuyen|cap nhat|lui|tang|giam|thay|giao|gan)\\b.*\\bduoc (?:khong|ko|k|chu)\\b");
+
+    /** Forms sent by the chat window. What they are for stands before anything the user typed into them. */
+    private static final java.util.regex.Pattern FORM_PATTERN = java.util.regex.Pattern.compile(
+            "\\A(?:Form edits require [^\\n]*\\n)?Structured form response\\n(?:Form Title: [^\\n]*\\n)?Intent: (\\w+)");
+    private static final java.util.regex.Pattern ASSIGNMENT_FORM_PATTERN = java.util.regex.Pattern.compile(
+            "\\ATask assignment requirements form\\n[^\\n]*\\nMode: recommend a suitable assignee and prepare ");
+
     private static final java.util.regex.Pattern NEGATED_WRITE_PATTERN = java.util.regex.Pattern.compile(
-            "\\b(dung|khong|khong duoc|khong can|khong nen|chua can|chua muon|chua nen|do not|don t|never)\\s+(?:[a-z0-9]+\\s+){0,2}"
+            "\\b(" + DONT + "|khong|khong duoc|khong can|khong nen|chua can|chua muon|chua nen|do not|don t|never)\\s+(?:[a-z0-9]+\\s+){0,2}"
                     + "(tao|lap|them|xoa|sua|cap nhat|chinh sua|doi|gan|giao|phan cong|nop|gui duyet|rut|huy|duyet|cham diem|mo lai|danh gia|create|add|delete|remove|update|patch|assign|submit|withdraw|review|reopen|supersede|schedule|confirm|archive|restore)\\b");
 
     // Direct, yes/no, permission, or WH-questions on the outer intent stay read-only
@@ -983,19 +1000,54 @@ public class SmartRoutingService {
     // ignoring URL query parameters like "https://example.com/doc?id=1".
     private static final java.util.regex.Pattern OUTER_QUESTION_MARK_PATTERN = java.util.regex.Pattern.compile("\\?(?:\\s|$)");
 
-    public boolean isWriteIntent(String message) {
-        if (message == null || message.isBlank()) {
+    /** The write tool behind a form sent by the chat window, or null when the message is no such form. */
+    public String formTool(String message) {
+        if (message == null) {
+            return null;
+        }
+        if (ASSIGNMENT_FORM_PATTERN.matcher(message).find()) {
+            return "recommendAndAssignTask";
+        }
+        java.util.regex.Matcher form = FORM_PATTERN.matcher(message);
+        if (!form.find()) {
+            return null;
+        }
+        String intent = form.group(1);
+        return switch (intent) {
+            case "createTask", "createProject", "createSprint" -> intent;
+            default -> intent.startsWith("assign_task_") ? "recommendAndAssignTask" : null;
+        };
+    }
+
+    /**
+     * True when the message may accept or correct something the assistant proposed before, such as "đổi hạn sang thứ
+     * sáu được không?". A refusal, an explanation, a lookup or any other question is about something else.
+     */
+    public boolean canContinueProposal(String message) {
+        if (message == null || formTool(message) != null) {
             return false;
         }
+        // "Không, giao cho An nhé" and "Đúng, đổi thành HIGH" correct or accept; the first word refuses nothing
+        String reply = message.replaceFirst("(?iu)^\\s*(?:không|khong|ko|no|đúng)\\s*[,.]\\s*(?=\\S)", "");
+        if (isWriteIntent(reply)) {
+            return true;
+        }
+        String intentFrame = extractOuterIntentFrame(reply);
+        if (NEGATED_WRITE_PATTERN.matcher(intentFrame).find() || REFUSAL_PATTERN.matcher(intentFrame).find()
+                || INQUIRY_FRAME_PATTERN.matcher(intentFrame).find() || RECORD_LOOKUP_PATTERN.matcher(intentFrame).find()) {
+            return false;
+        }
+        return !isQuestionOrRefusal(reply) || POLITE_CHANGE_PATTERN.matcher(intentFrame).find();
+    }
+
+    /** Questions, refusals and lists of what was done: nothing in them asks for a change. */
+    private boolean isQuestionOrRefusal(String message) {
         String outerRaw = stripQuotedPayloads(message);
         // An explicit question mark outside quoted payloads signals a question/confirmation request, not a direct write.
         if (OUTER_QUESTION_MARK_PATTERN.matcher(outerRaw).find()) {
-            return false;
+            return true;
         }
         String intentFrame = normalize(outerRaw);
-        if (intentFrame.isBlank()) {
-            return false;
-        }
 
         // Exclude read-only queries with unassigned context from being classified as write intent
         if (intentFrame.contains("chua duoc giao") || intentFrame.contains("chua giao")
@@ -1003,14 +1055,28 @@ public class SmartRoutingService {
                 || intentFrame.contains("chua duoc gan") || intentFrame.contains("chua gan")
                 || intentFrame.contains("ai chua") || intentFrame.contains("chua ai")
                 || intentFrame.contains("khong duoc giao") || intentFrame.contains("khong giao")) {
-            return false;
+            return true;
         }
 
         // Apply negation, question, past-participle filter, and mixed-inquiry guards strictly to the outer intent frame.
-        if (NEGATED_WRITE_PATTERN.matcher(intentFrame).find()
+        return NEGATED_WRITE_PATTERN.matcher(intentFrame).find()
                 || QUESTION_INTENT_PATTERN.matcher(intentFrame).find()
                 || READ_ONLY_PAST_FILTER_PATTERN.matcher(intentFrame).find()
-                || MIXED_CONJUNCTION_INQUIRY_PATTERN.matcher(intentFrame).find()) {
+                || MIXED_CONJUNCTION_INQUIRY_PATTERN.matcher(intentFrame).find();
+    }
+
+    public boolean isWriteIntent(String message) {
+        if (message == null || message.isBlank()) {
+            return false;
+        }
+        if (formTool(message) != null) {
+            return true;
+        }
+        if (isQuestionOrRefusal(message)) {
+            return false;
+        }
+        String intentFrame = extractOuterIntentFrame(message);
+        if (intentFrame.isBlank()) {
             return false;
         }
 

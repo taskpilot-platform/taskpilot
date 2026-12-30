@@ -194,9 +194,20 @@ public class ToolCallingRegistryService {
     }
 
     public List<String> selectToolNames(String message, int maxTools, boolean expanded) {
+        return selectToolNames(message, maxTools, expanded, List.of());
+    }
+
+    /** @param needed tools this turn depends on, whatever the message is about */
+    public List<String> selectToolNames(String message, int maxTools, boolean expanded, List<String> needed) {
+        String formTool = smartRoutingService.formTool(message);
+        List<String> neededFirst = new java.util.ArrayList<>(needed);
+        if (formTool != null) {
+            neededFirst.addFirst(formTool);
+        }
         String outerMessage = smartRoutingService.stripQuotedPayloads(message);
         Set<ToolScope> activeScopes = smartRoutingService.detectScopes(outerMessage);
-        boolean isWriteIntent = smartRoutingService.isWriteIntent(message);
+        // A form is a command for its own tool only; what the user typed into it must not bring in others
+        boolean isWriteIntent = formTool == null && smartRoutingService.isWriteIntent(message);
 
         return toolSelectionPolicy.selectTools(
                 outerMessage,
@@ -205,7 +216,8 @@ public class ToolCallingRegistryService {
                 isWriteIntent,
                 expanded,
                 null,
-                maxTools
+                maxTools,
+                neededFirst
         );
     }
     

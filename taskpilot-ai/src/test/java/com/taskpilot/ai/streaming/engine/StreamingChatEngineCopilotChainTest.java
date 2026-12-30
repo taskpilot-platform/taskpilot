@@ -216,7 +216,7 @@ class StreamingChatEngineCopilotChainTest {
         when(messageRepository.findLastNBySessionId(anyLong(), any())).thenReturn(List.of());
         when(tokenCountEstimator.estimateTokenCountInMessages(any())).thenReturn(200);
         when(tokenCountEstimator.estimateTokenCountInText(anyString())).thenReturn(20);
-        when(toolCallingRegistryService.selectToolNames(anyString(), anyInt(), anyBoolean()))
+        when(toolCallingRegistryService.selectToolNames(anyString(), anyInt(), anyBoolean(), any()))
                 .thenReturn(List.of("queryTasks", "recommendAndAssignTask"));
         when(toolCallingRegistryService.toolSpecificationsByNames(anyList()))
                 .thenReturn(List.of(

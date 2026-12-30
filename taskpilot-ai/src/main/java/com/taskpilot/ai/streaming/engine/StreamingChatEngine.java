@@ -81,6 +81,7 @@ public class StreamingChatEngine {
 
     private static final int MAX_TOOL_ROUNDS = 4;
     private static final int MAX_CONSECUTIVE_SAME_TOOL_EXECUTIONS = 3;
+    private static final Pattern PROPOSED_TOOL_PATTERN = Pattern.compile("\"(?:toolName|intent)\"\\s*:\\s*\"([^\"]+)\"");
     private static final List<String> ASSIGNMENT_TOOLS =
             List.of("assignTaskToMemberByName", "assignTaskToMember", "recommendAndAssignTask");
     private static final int DEFAULT_CONTEXT_MAX_TOKENS = 32768;
@@ -412,44 +413,18 @@ public class StreamingChatEngine {
         if (requiresTools && toolRound < MAX_TOOL_ROUNDS) {
             boolean expanded = (retryCount > 0);
             int maxTools = expanded ? 40 : 30;
-            List<String> dynamicToolNames = new ArrayList<>(toolCallingRegistryService.selectToolNames(userInput, maxTools, expanded));
-
+            List<String> needed = new ArrayList<>();
             if (requiresAHP) {
-                addIfAbsent(dynamicToolNames, StreamingToolCoordinator.RECOMMENDATION_TOOLS);
+                addIfAbsent(needed, StreamingToolCoordinator.RECOMMENDATION_TOOLS);
             }
             if (routingService.continuesAssignment(userInput, history)) {
-                addIfAbsent(dynamicToolNames, ASSIGNMENT_TOOLS);
+                addIfAbsent(needed, ASSIGNMENT_TOOLS);
             }
-
-            try {
-                List<ChatMessageEntity> dbMsgs = messageRepository.findLastNBySessionId(
-                        sessionId, PageRequest.of(0, 5));
-                for (ChatMessageEntity dbMsg : dbMsgs) {
-                    if (dbMsg.getSender() == SenderType.ASSISTANT) {
-                        String content = dbMsg.getContent();
-                        if (content != null) {
-                            Matcher mConfirm = Pattern.compile("\"toolName\"\\s*:\\s*\"([^\"]+)\"").matcher(content);
-                            while (mConfirm.find()) {
-                                String tName = mConfirm.group(1);
-                                if (!dynamicToolNames.contains(tName)) {
-                                    dynamicToolNames.add(tName);
-                                    log.info("[streamRound] Multi-turn: injected pending tool {} from database history", tName);
-                                }
-                            }
-                            Matcher mForm = Pattern.compile("\"intent\"\\s*:\\s*\"([^\"]+)\"").matcher(content);
-                            while (mForm.find()) {
-                                String tName = mForm.group(1);
-                                if (!dynamicToolNames.contains(tName)) {
-                                    dynamicToolNames.add(tName);
-                                    log.info("[streamRound] Multi-turn: injected pending tool {} from database history form intent", tName);
-                                }
-                            }
-                        }
-                    }
-                }
-            } catch (Exception e) {
-                log.warn("[streamRound] Failed to scan database history for pending tools: {}", e.getMessage());
+            if (routingService.canContinueProposal(userInput)) {
+                addIfAbsent(needed, proposedTools(sessionId));
             }
+            List<String> dynamicToolNames = new ArrayList<>(
+                    toolCallingRegistryService.selectToolNames(userInput, maxTools, expanded, needed));
 
             String normalizedInput = routingService.normalize(userInput);
             boolean isConfirmOrCancel = normalizedInput.contains("xac nhan") || normalizedInput.contains("confirm")
@@ -1108,6 +1083,22 @@ public class StreamingChatEngine {
         sseTransport.safeSend(turn.emitter, "phase", Phase.FAILED.name(), null);
         sseTransport.safeSend(turn.emitter, "error", statusPayload, null);
         sseTransport.safeComplete(turn.emitter, turn.emitterCompleted);
+    }
+
+    /** Tools behind the cards and forms of the latest answers. */
+    private List<String> proposedTools(Long sessionId) {
+        List<String> names = new ArrayList<>();
+        try {
+            for (ChatMessageEntity message : messageRepository.findLastNBySessionId(sessionId, PageRequest.of(0, 5))) {
+                if (message.getSender() == SenderType.ASSISTANT && message.getContent() != null) {
+                    addIfAbsent(names, PROPOSED_TOOL_PATTERN.matcher(message.getContent()).results()
+                            .map(match -> match.group(1)).toList());
+                }
+            }
+        } catch (Exception e) {
+            log.warn("[streamRound] Failed to scan database history for pending tools: {}", e.getMessage());
+        }
+        return names;
     }
 
     private static void addIfAbsent(List<String> names, List<String> additions) {

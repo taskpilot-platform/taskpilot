@@ -57,6 +57,20 @@ public class ToolSelectionPolicy {
             boolean expanded,
             Long currentProjectId,
             int requestedMaxTools) {
+        return selectTools(message, allTools, detectedScopes, isWriteIntent, expanded, currentProjectId,
+                requestedMaxTools, List.of());
+    }
+
+    /** @param needed tools this turn depends on. They come before the ranked ones and count towards the limit */
+    public List<String> selectTools(
+            String message,
+            Map<String, ToolMeta> allTools,
+            Set<ToolScope> detectedScopes,
+            boolean isWriteIntent,
+            boolean expanded,
+            Long currentProjectId,
+            int requestedMaxTools,
+            List<String> needed) {
 
         int policyCap = expanded ? EXPANDED_MAX_TOOLS : DEFAULT_MAX_TOOLS;
         int maxTools = requestedMaxTools > 0 ? Math.min(requestedMaxTools, policyCap) : policyCap;
@@ -76,11 +90,8 @@ public class ToolSelectionPolicy {
             selected.add("getTaskDetails");
         }
 
-        // Forms sent by the app name the tool that handles them
-        if (message != null) {
-            allTools.keySet().stream().filter(message::contains)
-                    .limit(Math.max(0, maxTools - selected.size())).forEach(selected::add);
-        }
+        needed.stream().filter(allTools::containsKey)
+                .limit(Math.max(0, maxTools - selected.size())).forEach(selected::add);
 
         // 2. Knowledge / Document inquiry heuristic
         boolean isKnowledgeInquiry = detectedScopes.contains(ToolScope.KNOWLEDGE)
@@ -91,7 +102,7 @@ public class ToolSelectionPolicy {
             ))
             || KeywordMatcher.matchesAny(normalized, List.of("la gi", "the nao", "nhu the nao", "o dau", "sao"));
 
-        if (isKnowledgeInquiry && allTools.containsKey("searchProjectKnowledge")) {
+        if (isKnowledgeInquiry && selected.size() < maxTools && allTools.containsKey("searchProjectKnowledge")) {
             selected.add("searchProjectKnowledge");
         }
 

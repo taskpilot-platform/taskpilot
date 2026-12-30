@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.taskpilot.ai.config.AiModelConfig;
 import com.taskpilot.ai.context.ChatHistoryCompactor;
 import com.taskpilot.ai.context.ChatMessageSanitizer;
+import com.taskpilot.ai.entity.ChatMessageEntity;
 import com.taskpilot.ai.entity.ChatSessionEntity;
 import com.taskpilot.ai.heuristic.HeuristicConfigProvider;
 import com.taskpilot.ai.memory.TaskPilotTokenCountEstimator;
@@ -100,6 +101,7 @@ public final class CopilotEngineRig {
     private final Map<String, Deque<Reply>> script = new HashMap<>();
     private final Map<String, ScriptedModel> models = new HashMap<>();
     private final CountDownLatch finished = new CountDownLatch(1);
+    private final List<ChatMessageEntity> storedAnswers = new ArrayList<>();
 
     public final List<String> calledModels = Collections.synchronizedList(new ArrayList<>());
     public final List<ChatRequest> requests = Collections.synchronizedList(new ArrayList<>());
@@ -203,7 +205,7 @@ public final class CopilotEngineRig {
         ChatStreamStatusService status = mock(ChatStreamStatusService.class);
         SessionPostProcessor postProcessor = mock(SessionPostProcessor.class);
         ChatMessageRepository messages = mock(ChatMessageRepository.class);
-        when(messages.findLastNBySessionId(anyLong(), any())).thenReturn(List.of());
+        when(messages.findLastNBySessionId(anyLong(), any())).thenAnswer(call -> storedAnswers);
         ThinkingNarratorService narrator = mock(ThinkingNarratorService.class);
         when(narrator.expandAsync(any())).thenReturn(CompletableFuture.completedFuture(""));
 
@@ -215,6 +217,12 @@ public final class CopilotEngineRig {
                 mock(IntermediateResponseStreamer.class));
         ReflectionTestUtils.setField(engine, "streamFirstResponseTimeoutSeconds", 20);
         ReflectionTestUtils.setField(engine, "maxOutputTokens", 2500);
+    }
+
+    /** An earlier answer as the database keeps it, with its cards and forms. */
+    public CopilotEngineRig storedAnswer(String content) {
+        storedAnswers.add(ChatMessageEntity.builder().sender(ChatMessageEntity.SenderType.ASSISTANT).content(content).build());
+        return this;
     }
 
     public CopilotEngineRig on(String model, Reply... replies) {
