@@ -26,12 +26,14 @@ import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import static com.taskpilot.ai.tools.support.AiToolSupport.*;
 
@@ -464,32 +466,6 @@ public class TaskAiTools {
         Long userId = ToolExecutionContext.requireUserId();
         Long sessionId = ToolExecutionContext.requireSessionId();
 
-        if (title == null || title.isBlank()) {
-            java.util.List<java.util.Map<String, Object>> fields = new java.util.ArrayList<>();
-            if (resolvedProjectId == null && resolvedParentId == null) {
-                fields.add(java.util.Map.of("name", "projectId", "label", "Dự án", "type", "number", "required", true));
-            }
-            fields.addAll(java.util.List.of(
-                    java.util.Map.of("name", "title", "label", "Tiêu đề task", "type", "text", "required", true),
-                    java.util.Map.of("name", "description", "label", "Mô tả", "type", "textarea"),
-                    java.util.Map.of("name", "priority", "label", "Độ ưu tiên", "type", "select",
-                            "options", java.util.List.of("LOW", "MEDIUM", "HIGH", "URGENT"), "required", true),
-                    java.util.Map.of("name", "assigneeId", "label", "Người thực hiện", "type", "number"),
-                    java.util.Map.of("name", "startDate", "label", "Ngày bắt đầu", "type", "date"),
-                    java.util.Map.of("name", "dueDate", "label", "Hạn chót", "type", "date"),
-                    java.util.Map.of("name", "sprintId", "label", "Sprint", "type", "number"),
-                    java.util.Map.of("name", "difficultyLevel", "label", "Độ khó (1-10)", "type", "number",
-                            "min", 1, "max", 10),
-                    java.util.Map.of("name", "labelIds", "label", "Nhãn", "type", "multiselect"),
-                    java.util.Map.of("name", "requiredSkillIds", "label", "Kỹ năng yêu cầu", "type", "multiselect")));
-            return java.util.Map.of(
-                    "status", "FORM_REQUIRED",
-                    "form", java.util.Map.of(
-                            "title", "Tạo task mới",
-                            "intent", "createTask",
-                            "fields", fields));
-        }
-
         if (resolvedProjectId == null && resolvedParentId != null) {
             try {
                 TaskDetailDto parentTask = taskCommandPort.getTaskDetails(resolvedParentId, userId);
@@ -502,6 +478,14 @@ public class TaskAiTools {
                 log.warn("[AiTool] Failed to resolve project ID from parent task {}: {}", resolvedParentId,
                         e.getMessage());
             }
+        }
+
+        if (title == null || title.isBlank() || resolvedProjectId == null) {
+            return createTaskForm(resolvedProjectId, args("title", cleanString(title), "description", cleanString(description),
+                    "priority", cleanString(priority), "assigneeId", toLong(assigneeId), "startDate", cleanString(startDate),
+                    "dueDate", cleanString(dueDate), "sprintId", toLong(sprintId), "difficultyLevel", cleanString(difficultyLevel),
+                    "labelIds", commaSeparated(toLongList(labelIds)),
+                    "requiredSkillIds", commaSeparated(toLongList(requiredSkillIds))));
         }
 
         log.info("[AiTool] createTask called for project {} (parent={})", resolvedProjectId, resolvedParentId);
@@ -544,6 +528,42 @@ public class TaskAiTools {
                         resolvedParentId, resolvedSprintId, finalDifficultyLevel, resolvedLabelIdsAtPreview,
                         resolvedRequiredSkillIdsAtPreview, resolvedAssigneeId, resolvedStartDate, resolvedDueDate,
                         requestId, userId));
+    }
+
+    /** Asks for what is still missing; the project only when it is unknown. Values already given stay filled in. */
+    private static Map<String, Object> createTaskForm(Long projectId, Map<String, Object> knownValues) {
+        List<Map<String, Object>> fields = new ArrayList<>();
+        if (projectId == null) {
+            fields.add(Map.of("name", "projectId", "label", "Dự án", "type", "number", "required", true));
+        }
+        fields.add(Map.of("name", "title", "label", "Tiêu đề task", "type", "text", "required", true));
+        fields.add(Map.of("name", "description", "label", "Mô tả", "type", "textarea"));
+        fields.add(Map.of("name", "priority", "label", "Độ ưu tiên", "type", "select",
+                "options", List.of("LOW", "MEDIUM", "HIGH", "URGENT"), "required", true));
+        fields.add(Map.of("name", "assigneeId", "label", "Người thực hiện", "type", "number"));
+        fields.add(Map.of("name", "startDate", "label", "Ngày bắt đầu", "type", "date"));
+        fields.add(Map.of("name", "dueDate", "label", "Hạn chót", "type", "date"));
+        fields.add(Map.of("name", "sprintId", "label", "Sprint", "type", "number"));
+        fields.add(Map.of("name", "difficultyLevel", "label", "Độ khó (1-10)", "type", "number", "min", 1, "max", 10));
+        fields.add(Map.of("name", "labelIds", "label", "Nhãn", "type", "multiselect"));
+        fields.add(Map.of("name", "requiredSkillIds", "label", "Kỹ năng yêu cầu", "type", "multiselect"));
+
+        List<Map<String, Object>> prefilled = fields.stream().map(field -> {
+            Object known = knownValues.get(String.valueOf(field.get("name")));
+            if (known == null) {
+                return field;
+            }
+            Map<String, Object> withValue = new LinkedHashMap<>(field);
+            withValue.put("defaultValue", known);
+            return withValue;
+        }).toList();
+        return Map.of("status", "FORM_REQUIRED",
+                "form", Map.of("title", "Tạo task mới", "intent", "createTask", "fields", prefilled));
+    }
+
+    private static String commaSeparated(List<Long> ids) {
+        return ids == null || ids.isEmpty() ? null
+                : ids.stream().map(String::valueOf).collect(Collectors.joining(","));
     }
 
     @Tool("Submit an IN_PROGRESS task for review with summary and optional evidence project file IDs. Requires expectedTaskVersion and confirmation.")

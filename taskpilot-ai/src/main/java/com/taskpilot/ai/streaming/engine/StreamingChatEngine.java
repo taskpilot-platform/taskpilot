@@ -29,6 +29,7 @@ import com.taskpilot.ai.streaming.postprocess.SessionPostProcessor;
 import com.taskpilot.ai.streaming.sse.AiSseTransport;
 import com.taskpilot.ai.streaming.tool.ConfirmationBlockParser;
 import com.taskpilot.ai.streaming.tool.StreamingToolCoordinator;
+import com.taskpilot.ai.tools.ProviderToolSchemas;
 import com.taskpilot.infrastructure.observability.TaskPilotMetrics;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
@@ -515,7 +516,7 @@ public class StreamingChatEngine {
                 .maxOutputTokens(resolvedMaxOutput);
 
         if (toolSpecs != null && !toolSpecs.isEmpty()) {
-            requestBuilder.toolSpecifications(toolSpecs);
+            requestBuilder.toolSpecifications(ProviderToolSchemas.forProvider(candidate.provider(), toolSpecs));
             if (toolChoice != null) {
                 requestBuilder.toolChoice(toolChoice);
             }

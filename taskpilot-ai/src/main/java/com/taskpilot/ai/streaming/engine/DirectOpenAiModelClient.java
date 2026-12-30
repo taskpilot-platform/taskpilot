@@ -12,9 +12,11 @@ import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.request.json.JsonAnyOfSchema;
 import dev.langchain4j.model.chat.request.json.JsonArraySchema;
 import dev.langchain4j.model.chat.request.json.JsonBooleanSchema;
 import dev.langchain4j.model.chat.request.json.JsonIntegerSchema;
+import dev.langchain4j.model.chat.request.json.JsonNullSchema;
 import dev.langchain4j.model.chat.request.json.JsonNumberSchema;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.request.json.JsonSchemaElement;
@@ -343,6 +345,13 @@ public class DirectOpenAiModelClient {
         if (element == null) {
             return map;
         }
+        if (element instanceof JsonAnyOfSchema alternatives) {
+            if (alternatives.description() != null) {
+                map.put("description", alternatives.description());
+            }
+            map.put("anyOf", alternatives.anyOf().stream().map(this::jsonSchemaElementToMap).toList());
+            return map;
+        }
 
         String type = "string";
         if (element instanceof JsonObjectSchema) {
@@ -355,6 +364,8 @@ public class DirectOpenAiModelClient {
             type = "number";
         } else if (element instanceof JsonBooleanSchema) {
             type = "boolean";
+        } else if (element instanceof JsonNullSchema) {
+            type = "null";
         }
 
         map.put("type", type);
