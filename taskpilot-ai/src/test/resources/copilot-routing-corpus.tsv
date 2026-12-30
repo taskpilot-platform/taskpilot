@@ -57,6 +57,8 @@ write	Dời hạn task 65 sang thứ sáu	patchTask
 write	Hạn task 65 lùi 2 ngày nha	patchTask
 write	Thêm subtask cho việc này	createTask
 write	Reassign task 65 to Minh	assignTaskToMemberByName,assignTaskToMember
+write	Trong dự án Ứng dụng di động, thêm task viết báo cáo	createTask
+write	Trong du an Ung dung di dong, them task viet bao cao	createTask
 write	Xóa task 65	deleteTask
 write	Bình luận vào task 65: đã xong phần API	createTaskComment
 write	Gợi ý rồi gán luôn cho task 65	recommendAndAssignTask
@@ -67,21 +69,21 @@ write	Form edits require a new write preview. They do not approve any previous a
 write	Form edits require a new write preview. They do not approve any previous action.\nStructured form response\nForm Title: Tạo sprint mới\nIntent: createSprint\nUse this information to continue the previous user request.\nFields:\n- name: Sprint 8\n- startDate: 2027-01-05\n- endDate: 2027-01-19\n- goal: Xong thanh toán	createSprint
 read	Task assignment requirements form\nProject ID: 2\nMode: recommend suitable assignees only; do not assign yet.\nUse real TaskPilot tools and process every task below.\nCall recommendTaskAssignmentCandidates for each task.\nLeave missing requirements unspecified so the tool can use neutral skill fit.\nTasks:\n- Task 65: requiredSkills="Java", difficulty=5	recommendTaskAssignmentCandidates
 write	Task assignment requirements form\nProject ID: 2\nMode: recommend a suitable assignee and prepare each assignment for confirmation.\nUse real TaskPilot tools and process every task below.\nCall recommendAndAssignTask for each task and show its confirmation.\nLeave missing requirements unspecified so the tool can use neutral skill fit.\nTasks:\n- Task 65: requiredSkills="Java", difficulty=5	recommendAndAssignTask
-open	Cho mình hỏi Scrum là gì?	
-open	Giải thích Kanban cho mình	
-open	Cho mình vài mẹo quản lý thời gian	
-open	Viết giúp mình một đoạn giới thiệu bản thân ngắn gọn	
-open	Sự khác nhau giữa Scrum và Kanban	
-open	Agile là gì?	
-open	Hôm nay là thứ mấy?	
-open	Dịch câu này sang tiếng Anh: chúc mừng năm mới	
-open	Tóm tắt lại câu trả lời trên	
-open	Bạn là ai?	
-open	Bạn làm được những gì?	
-smalltalk	Xin chào	
-smalltalk	Hi	
-smalltalk	Chào buổi sáng bạn nhé	
-smalltalk	Cảm ơn bạn	
-smalltalk	Em cảm ơn nhiều ạ	
-smalltalk	Ok cảm ơn nha	
-smalltalk	Tạm biệt	
+open	Cho mình hỏi Scrum là gì?	-
+open	Giải thích Kanban cho mình	-
+open	Cho mình vài mẹo quản lý thời gian	-
+open	Viết giúp mình một đoạn giới thiệu bản thân ngắn gọn	-
+open	Sự khác nhau giữa Scrum và Kanban	-
+open	Agile là gì?	-
+open	Hôm nay là thứ mấy?	-
+open	Dịch câu này sang tiếng Anh: chúc mừng năm mới	-
+open	Tóm tắt lại câu trả lời trên	-
+open	Bạn là ai?	-
+open	Bạn làm được những gì?	-
+smalltalk	Xin chào	-
+smalltalk	Hi	-
+smalltalk	Chào buổi sáng bạn nhé	-
+smalltalk	Cảm ơn bạn	-
+smalltalk	Em cảm ơn nhiều ạ	-
+smalltalk	Ok cảm ơn nha	-
+smalltalk	Tạm biệt	-

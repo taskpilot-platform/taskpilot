@@ -344,7 +344,8 @@ public class SmartRoutingService {
     public RoutingDecision route(String userMessage, List<ChatMessage> history) {
         String outerUserMessage = stripQuotedPayloads(userMessage);
         String normalized = normalize(outerUserMessage);
-        boolean directAssignmentExecution = isDirectAssignmentExecution(normalized) || continuesAssignment(userMessage, history);
+        boolean directAssignmentExecution = (isDirectAssignmentExecution(normalized) && !refusesChange(userMessage))
+                || continuesAssignment(userMessage, history);
         boolean pendingActionConfirmation = isPendingActionConfirmation(userMessage, normalized);
         boolean requiresAHP = directAssignmentExecution || pendingActionConfirmation ? false : resolveRequiresAHP(outerUserMessage);
 
@@ -417,7 +418,7 @@ public class SmartRoutingService {
     }
 
     private boolean isDirectAssignmentExecution(String normalized) {
-        if (normalized.isBlank() || NEGATED_WRITE_PATTERN.matcher(normalized).find()) {
+        if (normalized.isBlank()) {
             return false;
         }
 
@@ -435,7 +436,7 @@ public class SmartRoutingService {
     /** True when the user tells the assistant to go ahead with the assignment it has just talked about. */
     public boolean continuesAssignment(String userMessage, List<ChatMessage> history) {
         return GO_AHEAD_PATTERN.matcher(normalize(userMessage)).matches()
-                && containsAny(normalize(lastExchange(history)), ASSIGNMENT_WORDS);
+                && containsAny(normalize(lastExchange(history).request() + "\n" + lastExchange(history).answer()), ASSIGNMENT_WORDS);
     }
 
     /**
@@ -444,7 +445,7 @@ public class SmartRoutingService {
      */
     public boolean expectsToolCall(String userMessage, List<ChatMessage> history) {
         String normalized = normalize(stripQuotedPayloads(userMessage));
-        if (formTool(userMessage) == null && NEGATED_WRITE_PATTERN.matcher(normalized).find()) {
+        if (formTool(userMessage) == null && refusesChange(userMessage)) {
             return false;
         }
         return isWriteIntent(userMessage)
@@ -453,23 +454,23 @@ public class SmartRoutingService {
                 || (RECORD_LOOKUP_PATTERN.matcher(normalized).find() && !INQUIRY_FRAME_PATTERN.matcher(normalized).find());
     }
 
-    /** The last answer and the message it replied to: without system prompt, tool data and the current message. */
-    private static String lastExchange(List<ChatMessage> history) {
-        int current = history.size() - 1;
-        while (current >= 0 && !(history.get(current) instanceof UserMessage)) {
-            current--;
+    /** The previous message and what the assistant answered: no system prompt, no tool data, not the current message. */
+    private record Exchange(String request, String answer) {}
+
+    private static Exchange lastExchange(List<ChatMessage> history) {
+        int current = lastUserMessage(history, history.size() - 1);
+        int previous = lastUserMessage(history, current - 1);
+        return new Exchange(previous < 0 ? "" : textOf(history.get(previous)),
+                current < 0 ? "" : history.subList(previous + 1, current).stream().filter(AiMessage.class::isInstance)
+                        .map(SmartRoutingService::textOf).collect(Collectors.joining("\n")));
+    }
+
+    private static int lastUserMessage(List<ChatMessage> history, int from) {
+        int index = from;
+        while (index >= 0 && !(history.get(index) instanceof UserMessage)) {
+            index--;
         }
-        List<String> exchange = new ArrayList<>();
-        for (int i = current - 1; i >= 0; i--) {
-            ChatMessage message = history.get(i);
-            if (message instanceof UserMessage || message instanceof AiMessage) {
-                exchange.addFirst(textOf(message));
-            }
-            if (message instanceof UserMessage) {
-                break;
-            }
-        }
-        return String.join("\n", exchange);
+        return index;
     }
 
     private static String textOf(ChatMessage message) {
@@ -934,16 +935,45 @@ public class SmartRoutingService {
                     + "|\\b" + RECORD_NOUNS + "\\b(?:\\s+[a-z0-9]+){0,4}\\s+cua\\s+(?:toi|minh|tui|em)\\b"
                     + "|\\bmy\\s+" + RECORD_NOUNS + "\\b");
 
-    /** Without its accents "đừng" (don't) reads like "đúng" (right), as in "đúng rồi, gán luôn đi". */
-    private static final String DONT = "dung(?!\\s+(?:roi|vay|the|la|han)\\b)";
+    private static final java.util.regex.Pattern DUNG_LOOKALIKE_PATTERN = java.util.regex.Pattern.compile(
+            "(?iU)\\b(?!đừng\\b|dừng\\b)[dđ][uúùủũụưứừửữự]ng\\b");
+
+    /** "đừng" in a message typed without accents, told apart from "đúng rồi" and "ứng dụng" by the words around it. */
+    private static final String DONT = "(?<!\\b(?:ung|noi|su|ap|tac|xay|nguoi)\\s)dung(?!\\s+(?:roi|vay|the|la|han)\\b)";
 
     private static final java.util.regex.Pattern REFUSAL_PATTERN = java.util.regex.Pattern.compile(
             "^(?:[a-z0-9]+\\s+){0,2}(?:" + DONT + "|huy|cancel|bo qua|de sau|khong can|khong muon)\\b|^khoan\\b"
-                    + "|^(?:thoi|khong|ko|no)(?:\\s+(?:thoi|can|nua|dau|nhe|nha|a|bo|di|em|ban|cam on)){0,6}$");
+                    + "|^(?:thoi|khoi|khong|ko|no)(?:\\s+(?:thoi|khoi|can|nua|dau|nhe|nha|a|bo|di|em|ban|cam on)){0,6}$");
 
-    /** A change asked for politely. Deleting is left out: "xóa ... được không?" asks whether it is allowed. */
-    private static final java.util.regex.Pattern POLITE_CHANGE_PATTERN = java.util.regex.Pattern.compile(
-            "\\b(?:doi|sua|them|dat|chuyen|cap nhat|lui|tang|giam|thay|giao|gan)\\b.*\\bduoc (?:khong|ko|k|chu)\\b");
+    private static final java.util.regex.Pattern POLITE_REQUEST_PATTERN = java.util.regex.Pattern.compile(
+            "\\bduoc (?:khong|ko|k|chu)\\b");
+
+    private static final java.util.regex.Pattern QUESTION_WORD_AT_END_PATTERN = java.util.regex.Pattern.compile(
+            "\\b(?:gi|nao|sao|dau|ai|may|bao nhieu|khong|chua)$");
+
+    private static final java.util.regex.Pattern NUMBERED_TASK_PATTERN = java.util.regex.Pattern.compile(
+            "\\b(?:task|cong viec|nhiem vu)\\s+(?:id\\s+|so\\s+)?\\d+\\b");
+
+    /** The whole message agrees or says to go ahead. */
+    private static final java.util.regex.Pattern ACCEPTANCE_PATTERN = java.util.regex.Pattern.compile(
+            "(?:(?:ok|oke|okay|u|uh|vang|da|duoc|dung roi|chuan|yes|vay|the|thi|roi)\\s+){0,4}"
+                    + "(?:ok|oke|okay|u|uh|vang|da|duoc|dung roi|chuan|yes|dong y|xac nhan|chot|tiep tuc|lam|tao|them|xoa|gui"
+                    + "|dat|gan|giao|phan cong|thuc hien|tien hanh|ap dung|trien khai|do it|go ahead)"
+                    + "(?:\\s+(?:roi|luon|di|ngay|nhe|nha|giup|ho|gium|minh|toi|tui|em|cho|ban|vay|a|it|now)){0,6}");
+
+    private static final String PROPOSAL_DETAILS = "(?:han|han chot|deadline|ngay bat dau|ngay ket thuc|uu tien|tieu de|ten|mo ta"
+            + "|noi dung|do kho|nguoi lam|nguoi thuc hien|nguoi phu trach|sprint|nhan|label|ky nang|skill|vai tro|gio)";
+
+    /** The message opens by changing a detail, a value or the person of a proposal. */
+    private static final java.util.regex.Pattern CORRECTION_PATTERN = java.util.regex.Pattern.compile("^(?:[a-z0-9]+\\s+){0,2}(?:"
+            // "đổi ưu tiên thành HIGH", "sửa lại tiêu đề"
+            + "(?:doi|sua|them|bo|bot|dat|cap nhat|thay|lui|tang|giam|chinh)\\b(?:\\s+[a-z0-9]+){0,2}\\s+" + PROPOSAL_DETAILS + "\\b"
+            // "hạn là 10/1", "ưu tiên cao"
+            + "|" + PROPOSAL_DETAILS + "\\s+(?:la|thanh|sang|den|cao|thap|trung binh|high|medium|low|urgent|[0-9])"
+            // "đổi sang dự án 1"
+            + "|(?:doi|sua|dat|de)\\s+(?:lai\\s+)?(?:sang|thanh|vao|qua)\\s+[a-z0-9]+"
+            // "giao cho An", but not "giao task 70 cho Lan"
+            + "|(?:giao|gan|phan cong)\\s+(?:lai\\s+|luon\\s+)?cho\\s+(?!ai\\b)[a-z0-9]+)");
 
     /** Forms sent by the chat window. What they are for stands before anything the user typed into them. */
     private static final java.util.regex.Pattern FORM_PATTERN = java.util.regex.Pattern.compile(
@@ -1020,24 +1050,75 @@ public class SmartRoutingService {
     }
 
     /**
-     * True when the message may accept or correct something the assistant proposed before, such as "đổi hạn sang thứ
-     * sáu được không?". A refusal, an explanation, a lookup or any other question is about something else.
+     * The tools of the latest proposal that the message accepts ("ok làm đi") or corrects ("đổi hạn sang thứ sáu").
+     * Without such a sign it is a request of its own, and nothing is carried over.
      */
-    public boolean canContinueProposal(String message) {
-        if (message == null || formTool(message) != null) {
-            return false;
+    public List<String> continuedTools(String message, List<String> proposedTools) {
+        if (message == null || proposedTools.isEmpty() || formTool(message) != null) {
+            return List.of();
         }
         // "Không, giao cho An nhé" and "Đúng, đổi thành HIGH" correct or accept; the first word refuses nothing
         String reply = message.replaceFirst("(?iu)^\\s*(?:không|khong|ko|no|đúng)\\s*[,.]\\s*(?=\\S)", "");
-        if (isWriteIntent(reply)) {
-            return true;
+        String text = extractOuterIntentFrame(reply);
+        if (refusesChange(reply) || refusesAltogether(reply) || INQUIRY_FRAME_PATTERN.matcher(text).find()) {
+            return List.of();
         }
-        String intentFrame = extractOuterIntentFrame(reply);
-        if (NEGATED_WRITE_PATTERN.matcher(intentFrame).find() || REFUSAL_PATTERN.matcher(intentFrame).find()
-                || INQUIRY_FRAME_PATTERN.matcher(intentFrame).find() || RECORD_LOOKUP_PATTERN.matcher(intentFrame).find()) {
+        if (ACCEPTANCE_PATTERN.matcher(text).matches()) {
+            return proposedTools;
+        }
+        boolean corrects = CORRECTION_PATTERN.matcher(text).find() && !NUMBERED_TASK_PATTERN.matcher(text).find()
+                && (!isQuestionOrRefusal(reply) || POLITE_REQUEST_PATTERN.matcher(text).find());
+        // A deletion has no details to correct
+        return corrects ? proposedTools.stream().filter(tool -> !tool.matches("(?:delete|remove|archive|leave).*")).toList()
+                : List.of();
+    }
+
+    /**
+     * What the message asks for. When the assistant asked back about a command, as in "cho dự án nào?", the answer
+     * "dự án 2" still belongs to that command.
+     *
+     * @param latestAnswer the last thing the assistant said, as it is stored
+     */
+    public String requestBehind(String message, String latestAnswer, List<ChatMessage> history) {
+        String command = lastExchange(history).request();
+        return latestAnswer.contains("?") && isWriteIntent(command) && isAnswerTo(latestAnswer, message)
+                ? command + "\n" + message : message;
+    }
+
+    /** A few words, or a longer sentence that takes up something from the question. */
+    private boolean isAnswerTo(String question, String message) {
+        String text = extractOuterIntentFrame(message);
+        if (text.isBlank() || isQuestionOrRefusal(message) || refusesAltogether(message)
+                || INQUIRY_FRAME_PATTERN.matcher(text).find() || QUESTION_WORD_AT_END_PATTERN.matcher(text).find()) {
             return false;
         }
-        return !isQuestionOrRefusal(reply) || POLITE_CHANGE_PATTERN.matcher(intentFrame).find();
+        String[] words = text.split(" ");
+        if (words.length <= 6) {
+            return true;
+        }
+        String asked = " " + normalize(question) + " ";
+        return java.util.stream.IntStream.range(1, words.length)
+                .anyMatch(i -> asked.contains(" " + words[i - 1] + " " + words[i] + " "));
+    }
+
+    /** "Đừng xóa ...", "không cần tạo ..." */
+    private boolean refusesChange(String message) {
+        return NEGATED_WRITE_PATTERN.matcher(refusalFrame(message)).find();
+    }
+
+    /** "Thôi", "khoan đã", "không cần nữa" */
+    private boolean refusesAltogether(String message) {
+        return REFUSAL_PATTERN.matcher(refusalFrame(message)).find();
+    }
+
+    /**
+     * Without accents "đừng" (don't) looks like "đúng", "dùng" and the end of "ứng dụng" or "nội dung". A message
+     * written with accents tells them apart, so there only "đừng" and "dừng" are left standing.
+     */
+    private String refusalFrame(String message) {
+        String outer = Normalizer.normalize(stripQuotedPayloads(message), Normalizer.Form.NFC);
+        boolean accented = outer.chars().anyMatch(c -> c > 127 && Character.isLetter(c));
+        return normalize(accented ? DUNG_LOOKALIKE_PATTERN.matcher(outer).replaceAll(" ") : outer);
     }
 
     /** Questions, refusals and lists of what was done: nothing in them asks for a change. */
@@ -1059,7 +1140,7 @@ public class SmartRoutingService {
         }
 
         // Apply negation, question, past-participle filter, and mixed-inquiry guards strictly to the outer intent frame.
-        return NEGATED_WRITE_PATTERN.matcher(intentFrame).find()
+        return refusesChange(message)
                 || QUESTION_INTENT_PATTERN.matcher(intentFrame).find()
                 || READ_ONLY_PAST_FILTER_PATTERN.matcher(intentFrame).find()
                 || MIXED_CONJUNCTION_INQUIRY_PATTERN.matcher(intentFrame).find();

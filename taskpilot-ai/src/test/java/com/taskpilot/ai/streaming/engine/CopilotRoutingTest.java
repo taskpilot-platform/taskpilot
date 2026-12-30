@@ -153,16 +153,41 @@ class CopilotRoutingTest {
         assertThat(writeTools(rig)).isEmpty();
     }
 
+    private static String card(String... tools) {
+        return Stream.of(tools).map(tool -> "```taskpilot-confirm\n{\"actionId\":\"a\",\"toolName\":\"" + tool + "\"}\n```")
+                .collect(Collectors.joining("\n", "Đã chuẩn bị xong.\n", ""));
+    }
+
     private static CopilotEngineRig answerAfterProposal(String message, String... proposedTools) throws Exception {
-        String cards = Stream.of(proposedTools)
-                .map(tool -> "```taskpilot-confirm\n{\"actionId\":\"a\",\"toolName\":\"" + tool + "\"}\n```")
-                .collect(Collectors.joining("\n"));
-        return new CopilotEngineRig(request -> "[]").storedAnswer("Đã chuẩn bị xong.\n" + cards)
+        return new CopilotEngineRig(request -> "[]").storedAnswer(card(proposedTools))
                 .on(GROQ, text(ANSWER), text(ANSWER)).ask(message);
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"Task 65 là gì?", "Thôi đừng xóa nữa", "Khoan, đừng làm vội", "Thôi không cần nữa",
+    @ValueSource(strings = {"Cho mình vài mẹo quản lý thời gian", "Hôm nay tôi phải làm gì",
+            "Dịch câu này sang tiếng Anh: chúc mừng năm mới", "Kể cho mình nghe về Scrum", "Dự án nào sắp hết hạn"})
+    void anotherTopicLeavesTheToolsOfAnOldCardBehind(String message) throws Exception {
+        assertThat(writeTools(answerAfterProposal(message, "deleteTask"))).isEmpty();
+        assertThat(writeTools(answerAfterProposal(message, "createTask", "patchTask"))).isEmpty();
+    }
+
+    @Test
+    void acceptingAfterAnotherTopicDoesNotRestoreAnOldCard() throws Exception {
+        CopilotEngineRig rig = new CopilotEngineRig(request -> "[]").storedAnswer(card("deleteTask"))
+                .storedAnswer("Scrum là một khung làm việc theo các vòng lặp ngắn.")
+                .on(GROQ, text(ANSWER), text(ANSWER)).ask("ok");
+
+        assertThat(writeTools(rig)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Tạo dự án mới tên Alpha", "Giao task 70 cho Lan", "đổi hạn sang thứ sáu nhé"})
+    void aCardForDeletingIsNotCorrectedByAnotherCommand(String command) throws Exception {
+        assertThat(answerAfterProposal(command, "deleteTask").offeredTools(0)).doesNotContain("deleteTask");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Task 65 là gì?", "Thôi đừng xóa nữa", "Thoi dung xoa nua", "Khoan, đừng làm vội", "Thôi không cần nữa",
             "Giải thích giúp mình deleteTask", "Tôi có gì trễ hạn không?", "Danh sách dự án của tôi", "Xóa task 65 được không?"})
     void anOldProposalDoesNotBringItsWriteToolBack(String message) throws Exception {
         assertThat(writeTools(answerAfterProposal(message, "deleteTask"))).isEmpty();
@@ -170,7 +195,8 @@ class CopilotRoutingTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"đổi ưu tiên thành HIGH nhé", "hạn là 10/1 nha", "Đổi hạn sang thứ sáu được không?", "ok",
-            "Đúng, đổi ưu tiên thành HIGH đi", "Không, giao cho An nhé"})
+            "Đúng, đổi ưu tiên thành HIGH đi", "Không, giao cho An nhé", "đổi sang dự án 1", "Sửa lại tiêu đề: Báo cáo tuần",
+            "sửa nội dung giúp mình", "áp dụng luôn đi"})
     void aCorrectionOfAProposalKeepsItsTool(String correction) throws Exception {
         assertThat(answerAfterProposal(correction, "createTask").offeredTools(0)).contains("createTask");
     }
@@ -217,7 +243,8 @@ class CopilotRoutingTest {
     // ---- the conversation so far
 
     @ParameterizedTest
-    @ValueSource(strings = {"gán luôn đi", "ok làm đi", "Thực hiện đi", "tiến hành giúp mình", "Đúng rồi, gán luôn đi"})
+    @ValueSource(strings = {"gán luôn đi", "ok làm đi", "Thực hiện đi", "tiến hành giúp mình", "Đúng rồi, gán luôn đi",
+            "áp dụng luôn đi"})
     void aGoAheadCarriesOutTheAssignmentJustDiscussed(String goAhead) throws Exception {
         CopilotEngineRig rig = answerInWords(goAhead, SUGGESTION_FOR_TASK_65);
 
@@ -264,6 +291,54 @@ class CopilotRoutingTest {
         List<String> userMessages = rig.requests.getFirst().messages().stream()
                 .filter(UserMessage.class::isInstance).map(message -> ((UserMessage) message).singleText()).toList();
         assertThat(userMessages).containsExactly("Xóa task 12 giúp mình", "Cho tôi chi tiết task 65");
+        assertThat(writeTools(rig)).isEmpty();
+    }
+
+    // ---- the assistant asked back before it could act
+
+    private static final String WHICH_PROJECT = "Bạn muốn tạo task “viết báo cáo” cho dự án nào? "
+            + "Có “Website bán hàng” (ID 1) và “Ứng dụng di động” (ID 2).";
+
+    @ParameterizedTest
+    @ValueSource(strings = {"dự án 2", "Ứng dụng di động nhé", "cái thứ hai", "tạo trong dự án ứng dụng di động giúp mình nhé"})
+    void anAnswerToTheQuestionKeepsTheToolOfTheCommand(String answer) throws Exception {
+        CopilotEngineRig rig = answerInWords(answer, UserMessage.from("Tạo task viết báo cáo"), AiMessage.from(WHICH_PROJECT));
+
+        assertThat(rig.offeredTools(0)).contains("createTask").hasSizeLessThanOrEqualTo(ToolSelectionPolicy.DEFAULT_MAX_TOOLS);
+    }
+
+    @Test
+    void aNameAnswersWhoShouldGetTheTask() throws Exception {
+        assertThat(answerInWords("Minh", UserMessage.from("Giao task 65 đi"), AiMessage.from("Bạn muốn giao task 65 cho ai?"))
+                .offeredTools(0)).contains("assignTaskToMemberByName");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Cho mình vài mẹo quản lý thời gian", "Hôm nay tôi phải làm gì", "Thôi khỏi", "Thôi không tạo nữa",
+            "Scrum là gì?"})
+    void anotherTopicInsteadOfAnAnswerDropsTheCommand(String message) throws Exception {
+        assertThat(writeTools(answerInWords(message, UserMessage.from("Tạo task viết báo cáo"), AiMessage.from(WHICH_PROJECT))))
+                .isEmpty();
+    }
+
+    /** The button stores its own answer, while the memory of the conversation may still end with the question. */
+    @ParameterizedTest
+    @ValueSource(strings = {"ok", "tốt lắm"})
+    void aConfirmedCommandIsNotTakenUpAgain(String message) throws Exception {
+        CopilotEngineRig rig = new CopilotEngineRig(request -> "[]").storedAnswer(card("createTask"))
+                .storedAnswer("Đã thực hiện thao tác: Create task \"viết báo cáo\" in project 2")
+                .on(GROQ, text(ANSWER), text(ANSWER)).ask(message,
+                        UserMessage.from("Tạo task viết báo cáo trong dự án 2"), AiMessage.from("Đã chuẩn bị. Bạn xác nhận chứ?"));
+
+        assertThat(writeTools(rig)).isEmpty();
+    }
+
+    @Test
+    void aQuestionBesideACardDoesNotReviveItsCommand() throws Exception {
+        CopilotEngineRig rig = new CopilotEngineRig(request -> "[]").storedAnswer(card("deleteTask"))
+                .on(GROQ, text(ANSWER), text(ANSWER)).ask("Chúc ngủ ngon cả nhà nhé",
+                        UserMessage.from("Xóa task 12"), AiMessage.from("Đã chuẩn bị xong. Bạn có muốn xác nhận không?"));
+
         assertThat(writeTools(rig)).isEmpty();
     }
 

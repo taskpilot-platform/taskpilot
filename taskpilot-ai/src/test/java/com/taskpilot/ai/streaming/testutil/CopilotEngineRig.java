@@ -66,6 +66,7 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -73,6 +74,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -101,6 +103,7 @@ public final class CopilotEngineRig {
     private final Map<String, Deque<Reply>> script = new HashMap<>();
     private final Map<String, ScriptedModel> models = new HashMap<>();
     private final CountDownLatch finished = new CountDownLatch(1);
+    /** Newest first, like the repository. */
     private final List<ChatMessageEntity> storedAnswers = new ArrayList<>();
 
     public final List<String> calledModels = Collections.synchronizedList(new ArrayList<>());
@@ -219,9 +222,12 @@ public final class CopilotEngineRig {
         ReflectionTestUtils.setField(engine, "maxOutputTokens", 2500);
     }
 
-    /** An earlier answer as the database keeps it, with its cards and forms. */
+    /**
+     * An earlier answer as the database keeps it, with its cards and forms. Call it in the order of the chat. Without
+     * any, the answers given to {@link #ask} are stored as they are.
+     */
     public CopilotEngineRig storedAnswer(String content) {
-        storedAnswers.add(ChatMessageEntity.builder().sender(ChatMessageEntity.SenderType.ASSISTANT).content(content).build());
+        storedAnswers.addFirst(ChatMessageEntity.builder().sender(ChatMessageEntity.SenderType.ASSISTANT).content(content).build());
         return this;
     }
 
@@ -234,6 +240,10 @@ public final class CopilotEngineRig {
         String systemPrompt = prompts.buildSystemPrompt(2L);
         List<ChatMessage> history = new ArrayList<>(List.of(SystemMessage.from(systemPrompt)));
         history.addAll(Arrays.asList(earlierMessages));
+        if (storedAnswers.isEmpty()) {
+            Stream.of(earlierMessages).filter(AiMessage.class::isInstance).map(message -> ((AiMessage) message).text())
+                    .filter(Objects::nonNull).forEach(this::storedAnswer);
+        }
         history.add(UserMessage.from(question));
 
         SmartRoutingService.RoutingDecision decision = routing.route(question, history);

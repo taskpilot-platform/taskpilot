@@ -421,11 +421,14 @@ public class StreamingChatEngine {
             if (routingService.continuesAssignment(userInput, history)) {
                 addIfAbsent(needed, ASSIGNMENT_TOOLS);
             }
-            if (routingService.canContinueProposal(userInput)) {
-                addIfAbsent(needed, proposedTools(sessionId));
-            }
+            String latestAnswer = latestAnswer(sessionId);
+            List<String> proposed = PROPOSED_TOOL_PATTERN.matcher(latestAnswer).results()
+                    .map(match -> match.group(1)).distinct().toList();
+            addIfAbsent(needed, routingService.continuedTools(userInput, proposed));
+            // A command that led to a card is settled. Without one it may still wait for the answer to a question
+            String request = proposed.isEmpty() ? routingService.requestBehind(userInput, latestAnswer, history) : userInput;
             List<String> dynamicToolNames = new ArrayList<>(
-                    toolCallingRegistryService.selectToolNames(userInput, maxTools, expanded, needed));
+                    toolCallingRegistryService.selectToolNames(request, maxTools, expanded, needed));
 
             String normalizedInput = routingService.normalize(userInput);
             boolean isConfirmOrCancel = normalizedInput.contains("xac nhan") || normalizedInput.contains("confirm")
@@ -1086,20 +1089,16 @@ public class StreamingChatEngine {
         sseTransport.safeComplete(turn.emitter, turn.emitterCompleted);
     }
 
-    /** Tools behind the cards and forms of the latest answers. */
-    private List<String> proposedTools(Long sessionId) {
-        List<String> names = new ArrayList<>();
+    /** The latest answer with its cards and forms. Older ones belong to what was talked about before. */
+    private String latestAnswer(Long sessionId) {
         try {
-            for (ChatMessageEntity message : messageRepository.findLastNBySessionId(sessionId, PageRequest.of(0, 5))) {
-                if (message.getSender() == SenderType.ASSISTANT && message.getContent() != null) {
-                    addIfAbsent(names, PROPOSED_TOOL_PATTERN.matcher(message.getContent()).results()
-                            .map(match -> match.group(1)).toList());
-                }
-            }
+            return messageRepository.findLastNBySessionId(sessionId, PageRequest.of(0, 5)).stream()
+                    .filter(message -> message.getSender() == SenderType.ASSISTANT && message.getContent() != null)
+                    .findFirst().map(ChatMessageEntity::getContent).orElse("");
         } catch (Exception e) {
-            log.warn("[streamRound] Failed to scan database history for pending tools: {}", e.getMessage());
+            log.warn("[streamRound] Failed to read the latest answer from the database: {}", e.getMessage());
+            return "";
         }
-        return names;
     }
 
     private static void addIfAbsent(List<String> names, List<String> additions) {
