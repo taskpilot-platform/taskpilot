@@ -89,16 +89,15 @@ public class SystemPromptBuilder {
             - smartQuery rules:
               * To get all projects of current user, set `aggregate` to `""` (empty string).
               * Steps in the SAME chain run sequentially. Multiple chains run in PARALLEL.
-              * Use 'ref' (e.g. {"projectId":"p"}) ONLY to map a parameter to a KEY of a PREVIOUS step in the SAME chain. Do NOT reference keys across different chains. DO NOT put fixed/raw IDs or values (like "1") in 'ref'.
+              * Use 'ref' (e.g. {"projectId":"p"}) ONLY to map a parameter to a KEY of a PREVIOUS step in the SAME chain that returns exactly ONE row. Do NOT reference keys across different chains. DO NOT put fixed/raw IDs or values (like "1") in 'ref'.
               * If you have a fixed ID (like projectId "1"), you MUST put it directly in 'filters' (e.g. filters={"projectId":"1"}) and keep 'ref' empty (ref={}).
               * Supported entities: projects, tasks, members, sprints, comments, workload, notifications, skills. (Use 'members', NOT 'project_members').
-              * When querying the "tasks" or "workload" or "members" entity, you MUST include "projectId" either directly in 'filters' (e.g. filters={"projectId":"1"}) or via 'ref' linking to a previous projects query key (e.g. ref={"projectId":"p"}). Exception: if querying a specific task by taskId/id (e.g. filters={"taskId":"1"} or filters={"id":"1"}) and the projectId is unknown, you may omit the projectId.
+              * PROJECT SCOPE: "tasks", "members", "sprints" and "workload" need a project. For ONE project use its ID in 'filters', or 'ref' to a step that selects one project (e.g. aggregate "$latest"). When the question covers ALL the user's work (e.g. "tôi có gì trễ hạn không?"), use filters={"projectId":"all"}. If one project is meant but it is unclear which, ask the user; never pick one yourself. Exception: a specific task needs only its ID (e.g. filters={"taskId":"1"}).
+              * If the result has 'errors', correct that step as described and call again. If 'coverage' shows more rows or projects that were not read, read on or say that the data is incomplete.
               * Example: Lấy dự án, thành viên, và task hôm nay của tôi:
-                chains=[{"steps":[
-                  {"key":"p","entity":"projects","filters":{},"ref":{},"aggregate":"","sort":"","limit":10},
-                  {"key":"m","entity":"members","filters":{},"ref":{"projectId":"p"},"aggregate":"","sort":"","limit":50},
-                  {"key":"t","entity":"tasks","filters":{"assigneeId":"me","dueToday":"true"},"ref":{"projectId":"p"},"aggregate":"","sort":"","limit":50}
-                ]}]
+                chains=[{"steps":[{"key":"p","entity":"projects","filters":{},"ref":{},"aggregate":"","sort":"","limit":10}]},
+                  {"steps":[{"key":"m","entity":"members","filters":{"projectId":"all"},"ref":{},"aggregate":"","sort":"","limit":50}]},
+                  {"steps":[{"key":"t","entity":"tasks","filters":{"projectId":"all","assigneeId":"me","dueToday":"true"},"ref":{},"aggregate":"","sort":"","limit":50}]}]
             - CUD (WRITE) SPECIFIC RULES:
               * When moving a task to another status/column (e.g., TODO, IN_PROGRESS, DONE) without an explicit position, you MUST call updateTaskStatus. Only call moveTaskKanban if the user explicitly specifies a target position/order (e.g., 'vị trí số 2').
               * For entity updates where only some fields change, prefer the matching patch tool (e.g. patchProject, patchTask).

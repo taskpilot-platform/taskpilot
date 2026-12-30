@@ -767,19 +767,9 @@ public class TaskPilotAiTools {
         return sprintAiTools.assignTaskToSprint(taskId, sprintId, expectedTaskVersion);
     }
 
-    @Tool("Execute multiple query chains in parallel. Each chain is a sequence of dependent queries. " +
-          "Chains run simultaneously on separate threads for maximum speed. " +
-          "Entities: projects, tasks, members, sprints, comments, workload, notifications. " +
-          "Use 'ref' within a chain to reference previous step results by key name. " +
-          "Use 'aggregate' for special project selection: $latest, $mostMembers, $mostTasks. " +
-          "CRITICAL: Do NOT call this tool if the request involves any write/CUD operations (e.g. createTask, patchTask, createProject). You MUST call the specific CUD tool directly in the first turn.")
+    @Tool(SystemAiTools.SMART_QUERY_DESCRIPTION)
     public Object smartQuery(
-        @P("List of query chains. Each chain is a list of sequential query steps. " +
-           "Example: " +
-           "[{\"steps\": [{\"key\":\"p\", \"entity\":\"projects\", \"aggregate\":\"$latest\"}, " +
-           "{\"key\":\"t\", \"entity\":\"tasks\", \"ref\":{\"projectId\":\"p\"}, \"filters\":{\"dueToday\":\"true\"}}]}, " +
-           "{\"steps\": [{\"key\":\"all\", \"entity\":\"projects\"}, " +
-           "{\"key\":\"w\", \"entity\":\"workload\", \"ref\":{\"projectId\":\"all\"}, \"sort\":\"activeWorkloadScore DESC\", \"limit\":1}]}]") 
+        @P(SystemAiTools.SMART_QUERY_CHAINS_DESCRIPTION)
         List<java.util.Map> chains
     ) {
         return systemAiTools.smartQuery(chains);
