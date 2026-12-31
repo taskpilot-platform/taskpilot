@@ -18,6 +18,7 @@ import com.taskpilot.projects.common.repository.TeamChatMessageReactionRepositor
 import com.taskpilot.projects.common.repository.TeamChatMessageRepository;
 import com.taskpilot.projects.common.repository.TeamChatRoomMemberRepository;
 import com.taskpilot.projects.common.repository.TeamChatRoomRepository;
+import com.taskpilot.projects.common.service.CollaborationNotificationPublisher;
 import com.taskpilot.projects.teamchat.dto.CreateTeamChatRoomRequest;
 import com.taskpilot.projects.teamchat.dto.SendTeamChatMessageRequest;
 import com.taskpilot.projects.teamchat.dto.TeamChatEventPayload;
@@ -25,6 +26,7 @@ import com.taskpilot.projects.teamchat.dto.TeamChatMessageResponse;
 import com.taskpilot.projects.teamchat.dto.TeamChatRoomResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -52,6 +54,12 @@ public class TeamChatService {
     private final StorageCleanupPort storageCleanupPort;
     private final UserProfilePort userProfilePort;
     private final SimpMessagingTemplate messagingTemplate;
+    private CollaborationNotificationPublisher collaborationNotificationPublisher;
+
+    @Autowired(required = false)
+    public void setCollaborationNotificationPublisher(CollaborationNotificationPublisher publisher) {
+        this.collaborationNotificationPublisher = publisher;
+    }
 
     @Transactional(readOnly = true)
     public List<TeamChatRoomResponse> listMyRooms(Long userId) {
@@ -337,6 +345,14 @@ public class TeamChatService {
         }
         Map<Long, UserProfileLiteDto> profiles = resolveProfiles(userIds);
         TeamChatMessageResponse response = toMessageResponse(saved, profiles, parentEntity, Collections.emptyList(), attachment);
+
+        if (collaborationNotificationPublisher != null) {
+            UserProfileLiteDto senderProfile = profiles.get(senderId);
+            String senderName = senderProfile != null ? senderProfile.fullName() : null;
+            Long parentSenderId = parentEntity != null ? parentEntity.getSenderId() : null;
+            collaborationNotificationPublisher.publishTeamChatNotifications(
+                    room, senderId, senderName, finalContent, parentSenderId);
+        }
 
         broadcastEvent(roomId, TeamChatEventPayload.builder()
                 .eventType("MESSAGE")

@@ -1,5 +1,6 @@
 package com.taskpilot.contracts.user.port.out;
 
+import com.taskpilot.contracts.user.dto.UserMentionTargetDto;
 import com.taskpilot.contracts.user.dto.UserProfileLiteDto;
 
 import java.util.List;
@@ -13,4 +14,8 @@ public interface UserProfilePort {
     List<UserProfileLiteDto> findLiteByIds(Set<Long> userIds);
 
     List<UserProfileLiteDto> searchLite(String keyword, int limit);
+
+    default List<UserMentionTargetDto> findMentionTargets(Set<Long> userIds) {
+        return List.of();
+    }
 }

@@ -6,6 +6,7 @@ import com.taskpilot.contracts.user.dto.SystemNotificationCommandDto;
 import com.taskpilot.contracts.user.event.ProjectMemberEvent;
 import com.taskpilot.contracts.user.event.TaskAssignedEvent;
 import com.taskpilot.contracts.user.event.TaskCommentedEvent;
+import com.taskpilot.contracts.user.event.UserNotificationsRequestedEvent;
 import com.taskpilot.users.notifications.service.NotificationService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -92,5 +93,23 @@ public class NotificationEventListener {
                 event.message(),
                 event.linkAction(),
                 NotificationTypeDto.SYSTEM, event.projectId(), null));
+    }
+
+    @Async
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void handleUserNotificationsRequested(UserNotificationsRequestedEvent event) {
+        if (event == null || event.commands().isEmpty()) {
+            return;
+        }
+        for (SystemNotificationCommandDto command : event.commands()) {
+            try {
+                notificationService.createNotification(command);
+            } catch (RuntimeException ex) {
+                log.warn("Failed to deliver notification userId={} category={}: {}",
+                        command != null ? command.targetUserId() : null,
+                        command != null ? command.category() : null,
+                        ex.getMessage());
+            }
+        }
     }
 }

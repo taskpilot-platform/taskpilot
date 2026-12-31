@@ -14,6 +14,8 @@ import com.taskpilot.users.common.entity.NotificationEntity;
 import com.taskpilot.users.common.enums.NotificationType;
 import com.taskpilot.users.common.repository.NotificationRepository;
 import com.taskpilot.users.notifications.dto.NotificationResponse;
+import com.taskpilot.users.profile.service.UserPreferencesService;
+import com.taskpilot.users.profile.service.UserPreferencesService.DeliveryDecision;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,6 +40,7 @@ public class NotificationService {
     private final AccountAuthStatePort accountAuthStatePort;
     private final RealtimeSessionAuthorityPort realtimeSessionAuthorityPort;
     private final ObjectProvider<ProjectDeliveryAuthorizationPort> projectDeliveryAuthProvider;
+    private final UserPreferencesService userPreferencesService;
 
     @Autowired
     public NotificationService(
@@ -46,7 +49,8 @@ public class NotificationService {
             NotificationRealtimeService notificationRealtimeService,
             AccountAuthStatePort accountAuthStatePort,
             RealtimeSessionAuthorityPort realtimeSessionAuthorityPort,
-            ObjectProvider<ProjectDeliveryAuthorizationPort> projectDeliveryAuthProvider
+            ObjectProvider<ProjectDeliveryAuthorizationPort> projectDeliveryAuthProvider,
+            @Autowired(required = false) UserPreferencesService userPreferencesService
     ) {
         this.notificationRepository = notificationRepository;
         this.pushDispatcher = pushDispatcher;
@@ -54,6 +58,19 @@ public class NotificationService {
         this.accountAuthStatePort = accountAuthStatePort;
         this.realtimeSessionAuthorityPort = realtimeSessionAuthorityPort;
         this.projectDeliveryAuthProvider = projectDeliveryAuthProvider;
+        this.userPreferencesService = userPreferencesService;
+    }
+
+    public NotificationService(
+            NotificationRepository notificationRepository,
+            NotificationPushDispatcher pushDispatcher,
+            NotificationRealtimeService notificationRealtimeService,
+            AccountAuthStatePort accountAuthStatePort,
+            RealtimeSessionAuthorityPort realtimeSessionAuthorityPort,
+            ObjectProvider<ProjectDeliveryAuthorizationPort> projectDeliveryAuthProvider
+    ) {
+        this(notificationRepository, pushDispatcher, notificationRealtimeService,
+                accountAuthStatePort, realtimeSessionAuthorityPort, projectDeliveryAuthProvider, null);
     }
 
     public NotificationService(
@@ -61,7 +78,7 @@ public class NotificationService {
             NotificationPushDispatcher pushDispatcher,
             NotificationRealtimeService notificationRealtimeService
     ) {
-        this(notificationRepository, pushDispatcher, notificationRealtimeService, null, null, null);
+        this(notificationRepository, pushDispatcher, notificationRealtimeService, null, null, null, null);
     }
 
     @Transactional(readOnly = true)
@@ -140,6 +157,27 @@ public class NotificationService {
             return null;
         }
 
+        DeliveryDecision delivery = userPreferencesService != null
+                ? userPreferencesService.resolveDelivery(command.targetUserId(), command.category())
+                : DeliveryDecision.ALL_ENABLED;
+        if (!delivery.inApp() && !delivery.push()) {
+            log.debug("Suppressing notification due to user preferences userId={} category={}",
+                    command.targetUserId(), command.category());
+            return null;
+        }
+
+        if (!delivery.inApp()) {
+            RealtimeAfterCommitDispatcher.runAfterCommit(() -> {
+                if (!isRecipientEligible(command.projectId(), command.taskId(), command.targetUserId(), true)) {
+                    log.debug("Skipping post-commit push-only dispatch for revoked recipient userId={} projectId={}",
+                            command.targetUserId(), command.projectId());
+                    return;
+                }
+                pushDispatcher.dispatch(command);
+            });
+            return null;
+        }
+
         NotificationEntity notification = NotificationEntity.builder()
                 .userId(command.targetUserId())
                 .title(command.title())
@@ -159,7 +197,9 @@ public class NotificationService {
                 return;
             }
             notificationRealtimeService.publishCreated(response, unreadCount, command.projectId());
-            pushDispatcher.dispatch(command);
+            if (delivery.push()) {
+                pushDispatcher.dispatch(command);
+            }
         });
         return response;
     }

@@ -14,6 +14,7 @@ import com.taskpilot.projects.common.enums.ProjectMeetingStatus;
 import com.taskpilot.projects.common.repository.ProjectMeetingParticipantRepository;
 import com.taskpilot.projects.common.repository.ProjectMeetingRepository;
 import com.taskpilot.projects.common.repository.ProjectMemberRepository;
+import com.taskpilot.projects.common.service.CollaborationNotificationPublisher;
 import com.taskpilot.projects.common.service.ProjectSecurityService;
 import com.taskpilot.projects.files.dto.FileDownloadResource;
 import com.taskpilot.projects.files.service.ProjectFileService;
@@ -60,8 +61,14 @@ public class ProjectMeetingService {
     private MeetingRecordingService meetingRecordingService;
     private AudioTranscriptionPort audioTranscriptionPort;
     private ProjectFileService projectFileService;
+    private CollaborationNotificationPublisher collaborationNotificationPublisher;
 
     private static final long MAX_TRANSCRIBE_BYTES = 25L * 1024 * 1024;
+
+    @Autowired(required = false)
+    public void setCollaborationNotificationPublisher(CollaborationNotificationPublisher publisher) {
+        this.collaborationNotificationPublisher = publisher;
+    }
 
     @Autowired(required = false)
     public void setMeetingRecordingService(@Lazy MeetingRecordingService meetingRecordingService) {
@@ -108,8 +115,14 @@ public class ProjectMeetingService {
                 .build();
 
         ProjectMeetingEntity saved = meetingRepository.save(meeting);
+        ProjectMeetingResponse response = mapToResponse(saved, userId);
 
-        return mapToResponse(saved, userId);
+        if (collaborationNotificationPublisher != null && saved.getStatus() == ProjectMeetingStatus.ACTIVE) {
+            collaborationNotificationPublisher.publishMeetingStarted(
+                    projectId, saved.getId(), saved.getTitle(), userId, response.hostName());
+        }
+
+        return response;
     }
 
     @Transactional(readOnly = true)

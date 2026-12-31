@@ -9,6 +9,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 import com.taskpilot.contracts.user.dto.UserIdentityDto;
+import com.taskpilot.contracts.user.dto.UserMentionTargetDto;
 import com.taskpilot.contracts.user.dto.UserProfileLiteDto;
 import com.taskpilot.contracts.user.port.out.UserIdentityPort;
 import com.taskpilot.contracts.user.port.out.UserProfilePort;
@@ -59,6 +60,16 @@ public class UserProfileAdapter implements UserIdentityPort, UserProfilePort {
         int safeLimit = Math.max(1, Math.min(limit, 1000));
         return userRepository.findByKeyword(normalizedKeyword, PageRequest.of(0, safeLimit)).stream()
                 .map(user -> new UserProfileLiteDto(user.getId(), user.getFullName(), user.getAvatarUrl()))
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    public List<UserMentionTargetDto> findMentionTargets(Set<Long> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return List.of();
+        }
+        return userRepository.findAllById(userIds).stream()
+                .map(user -> new UserMentionTargetDto(user.getId(), user.getFullName(), user.getEmail()))
                 .collect(Collectors.toList());
     }
 }

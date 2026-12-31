@@ -13,10 +13,12 @@ import com.taskpilot.projects.common.entity.ProjectFileEntity;
 import com.taskpilot.projects.common.repository.ProjectChatMessageReactionRepository;
 import com.taskpilot.projects.common.repository.ProjectChatMessageRepository;
 import com.taskpilot.projects.common.repository.ProjectFileRepository;
+import com.taskpilot.projects.common.service.CollaborationNotificationPublisher;
 import com.taskpilot.projects.common.service.ProjectSecurityService;
 import com.taskpilot.projects.teamchat.dto.TeamChatMessageResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -42,6 +44,12 @@ public class ProjectChatService {
     private final UserProfilePort userProfilePort;
     private final ProjectChatBroadcaster broadcaster;
     private final ProjectChatMessageReactionRepository reactionRepository;
+    private CollaborationNotificationPublisher collaborationNotificationPublisher;
+
+    @Autowired(required = false)
+    public void setCollaborationNotificationPublisher(CollaborationNotificationPublisher publisher) {
+        this.collaborationNotificationPublisher = publisher;
+    }
 
     @Transactional
     public ChatMessageResponse sendMessage(Long projectId, CurrentActor actor, SendChatMessageRequest request) {
@@ -77,6 +85,11 @@ public class ProjectChatService {
 
         ChatMessageResponse response = ChatMessageResponse.fromEntity(
                 saved, senderName, actor.currentEmail(), senderAvatarUrl, attachedFileName);
+
+        if (collaborationNotificationPublisher != null) {
+            collaborationNotificationPublisher.publishProjectChatMentions(
+                    projectId, senderId, senderName, saved.getContent());
+        }
 
         // Broadcast to WebSocket subscribers only after business commit
         RealtimeAfterCommitDispatcher.runAfterCommit(() -> {
