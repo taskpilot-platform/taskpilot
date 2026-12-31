@@ -8,10 +8,13 @@ import com.taskpilot.infrastructure.realtime.RealtimeAfterCommitDispatcher;
 import com.taskpilot.projects.chat.dto.ChatMessageResponse;
 import com.taskpilot.projects.chat.dto.SendChatMessageRequest;
 import com.taskpilot.projects.common.entity.ProjectChatMessageEntity;
+import com.taskpilot.projects.common.entity.ProjectChatMessageReactionEntity;
 import com.taskpilot.projects.common.entity.ProjectFileEntity;
+import com.taskpilot.projects.common.repository.ProjectChatMessageReactionRepository;
 import com.taskpilot.projects.common.repository.ProjectChatMessageRepository;
 import com.taskpilot.projects.common.repository.ProjectFileRepository;
 import com.taskpilot.projects.common.service.ProjectSecurityService;
+import com.taskpilot.projects.teamchat.dto.TeamChatMessageResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -38,6 +41,7 @@ public class ProjectChatService {
     private final ProjectSecurityService projectSecurityService;
     private final UserProfilePort userProfilePort;
     private final ProjectChatBroadcaster broadcaster;
+    private final ProjectChatMessageReactionRepository reactionRepository;
 
     @Transactional
     public ChatMessageResponse sendMessage(Long projectId, CurrentActor actor, SendChatMessageRequest request) {
@@ -117,6 +121,61 @@ public class ProjectChatService {
         return entities.stream().map(mapper).toList();
     }
 
+    @Transactional
+    public ChatMessageResponse toggleReaction(Long projectId, Long messageId, Long userId, String rawEmoji) {
+        projectSecurityService.requireActiveProject(projectId);
+        projectSecurityService.validateMember(projectId, userId);
+
+        String emoji = rawEmoji != null ? rawEmoji.trim() : "";
+        if (emoji.isEmpty() || emoji.length() > 32) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST.value(), "Invalid emoji");
+        }
+
+        ProjectChatMessageEntity msg = chatMessageRepository.findByIdAndProjectIdForUpdate(messageId, projectId)
+                .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND.value(), "Message not found in project"));
+
+        Optional<ProjectChatMessageReactionEntity> existing =
+                reactionRepository.findByMessageIdAndUserIdAndEmoji(messageId, userId, emoji);
+        if (existing.isPresent()) {
+            reactionRepository.delete(existing.get());
+        } else {
+            reactionRepository.save(ProjectChatMessageReactionEntity.builder()
+                    .projectId(projectId)
+                    .messageId(messageId)
+                    .userId(userId)
+                    .emoji(emoji)
+                    .createdAt(Instant.now())
+                    .build());
+        }
+
+        List<ProjectChatMessageReactionEntity> updatedReactions =
+                reactionRepository.findByMessageIdOrderByCreatedAtAsc(messageId);
+        List<TeamChatMessageResponse.ReactionSummary> summaries = summarizeReactions(updatedReactions);
+
+        UserProfileLiteDto profile = userProfilePort.findLiteById(msg.getSenderId()).orElse(null);
+        String senderName = profile != null ? profile.fullName() : "User #" + msg.getSenderId();
+        String senderAvatarUrl = profile != null ? profile.avatarUrl() : null;
+        String fileName = msg.getFileId() != null
+                ? projectFileRepository.findByIdAndProjectId(msg.getFileId(), projectId)
+                        .map(ProjectFileEntity::getOriginalName)
+                        .orElse(null)
+                : null;
+
+        ChatMessageResponse response = ChatMessageResponse.fromEntity(
+                msg, senderName, null, senderAvatarUrl, fileName, summaries);
+
+        RealtimeAfterCommitDispatcher.runAfterCommit(() -> {
+            try {
+                broadcaster.broadcast(projectId, response);
+                log.debug("Broadcasted reaction update for message {} in project {}", response.id(), projectId);
+            } catch (Exception e) {
+                log.warn("Failed to broadcast reaction update over WebSocket: {}", e.getMessage());
+            }
+        });
+
+        return response;
+    }
+
     private Function<ProjectChatMessageEntity, ChatMessageResponse> responseMapper(
             Long projectId, List<ProjectChatMessageEntity> entities) {
         Set<Long> senderIds = entities.stream()
@@ -130,13 +189,52 @@ public class ProjectChatService {
                 .collect(Collectors.toSet());
         Map<Long, String> fileNames = resolveFileNames(projectId, fileIds);
 
+        Map<Long, List<TeamChatMessageResponse.ReactionSummary>> reactionsByMessageId = Collections.emptyMap();
+        if (!entities.isEmpty()) {
+            List<Long> messageIds = entities.stream()
+                    .map(ProjectChatMessageEntity::getId)
+                    .filter(Objects::nonNull)
+                    .toList();
+            if (!messageIds.isEmpty()) {
+                List<ProjectChatMessageReactionEntity> allReactions =
+                        reactionRepository.findByMessageIdInOrderByCreatedAtAsc(messageIds);
+                reactionsByMessageId = allReactions.stream()
+                        .collect(Collectors.groupingBy(ProjectChatMessageReactionEntity::getMessageId))
+                        .entrySet().stream()
+                        .collect(Collectors.toMap(
+                                Map.Entry::getKey,
+                                entry -> summarizeReactions(entry.getValue())));
+            }
+        }
+        final Map<Long, List<TeamChatMessageResponse.ReactionSummary>> reactionMap = reactionsByMessageId;
+
         return msg -> {
             UserProfileLiteDto profile = profileMap.get(msg.getSenderId());
             String name = profile != null ? profile.fullName() : "User #" + msg.getSenderId();
             String avatar = profile != null ? profile.avatarUrl() : null;
             String fileName = msg.getFileId() != null ? fileNames.get(msg.getFileId()) : null;
-            return ChatMessageResponse.fromEntity(msg, name, null, avatar, fileName);
+            List<TeamChatMessageResponse.ReactionSummary> reactions =
+                    reactionMap.getOrDefault(msg.getId(), List.of());
+            return ChatMessageResponse.fromEntity(msg, name, null, avatar, fileName, reactions);
         };
+    }
+
+    private static List<TeamChatMessageResponse.ReactionSummary> summarizeReactions(
+            List<ProjectChatMessageReactionEntity> reactions) {
+        if (reactions == null || reactions.isEmpty()) {
+            return List.of();
+        }
+        Map<String, List<Long>> grouped = new LinkedHashMap<>();
+        for (ProjectChatMessageReactionEntity r : reactions) {
+            grouped.computeIfAbsent(r.getEmoji(), k -> new ArrayList<>()).add(r.getUserId());
+        }
+        return grouped.entrySet().stream()
+                .map(entry -> TeamChatMessageResponse.ReactionSummary.builder()
+                        .emoji(entry.getKey())
+                        .count(entry.getValue().size())
+                        .userIds(entry.getValue())
+                        .build())
+                .toList();
     }
 
     private Map<Long, UserProfileLiteDto> resolveProfiles(Set<Long> userIds) {

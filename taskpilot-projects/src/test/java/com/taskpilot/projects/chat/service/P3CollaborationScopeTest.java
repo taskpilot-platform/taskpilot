@@ -22,7 +22,8 @@ class P3CollaborationScopeTest {
         var security = mock(ProjectSecurityService.class);
         var profiles = mock(UserProfilePort.class);
         var broadcaster = mock(ProjectChatBroadcaster.class);
-        var service = new ProjectChatService(messages, files, security, profiles, broadcaster);
+        var service = new ProjectChatService(messages, files, security, profiles, broadcaster,
+                mock(ProjectChatMessageReactionRepository.class));
         assertThrows(BusinessException.class, () -> service.sendMessage(1L,
                 new CurrentActor(7L,"a@example.com","USER",0L),
                 new SendChatMessageRequest("attachment", "FILE", 99L)));
@@ -50,7 +51,8 @@ class P3CollaborationScopeTest {
     @Test void legacyForeignAttachmentDoesNotExposeItsFilenameInHistory() {
         var messages=mock(ProjectChatMessageRepository.class);var files=mock(ProjectFileRepository.class);
         var profiles=mock(UserProfilePort.class);
-        var service=new ProjectChatService(messages,files,mock(ProjectSecurityService.class),profiles,mock(ProjectChatBroadcaster.class));
+        var service=new ProjectChatService(messages,files,mock(ProjectSecurityService.class),profiles,mock(ProjectChatBroadcaster.class),
+                mock(ProjectChatMessageReactionRepository.class));
         var page=org.springframework.data.domain.PageRequest.of(0,20);
         var msg=com.taskpilot.projects.common.entity.ProjectChatMessageEntity.builder()
             .id(8L).projectId(1L).senderId(7L).content("legacy").fileId(99L).build();

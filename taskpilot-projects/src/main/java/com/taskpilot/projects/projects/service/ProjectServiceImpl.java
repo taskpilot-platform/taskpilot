@@ -646,13 +646,18 @@ public class ProjectServiceImpl {
                             + "SELECT id FROM public.project_meetings WHERE project_id = :projectId)", projectId));
             deletedCounts.put("project_meetings", execUpdate(
                     "DELETE FROM public.project_meetings WHERE project_id = :projectId", projectId));
+            deletedCounts.put("project_chat_message_reactions", execUpdate(
+                    "DELETE FROM public.project_chat_message_reactions WHERE project_id = :projectId", projectId));
             deletedCounts.put("project_chat_messages", execUpdate(
                     "DELETE FROM public.project_chat_messages WHERE project_id = :projectId", projectId));
             deletedCounts.put("team_chat_message_reactions", execUpdate(
                     "DELETE FROM public.team_chat_message_reactions WHERE room_id IN ("
                             + "SELECT id FROM public.team_chat_rooms WHERE project_id = :projectId)", projectId));
-            execUpdate("UPDATE public.team_chat_messages SET reply_to_id = NULL WHERE room_id IN ("
+            execUpdate("UPDATE public.team_chat_messages SET reply_to_id = NULL, attachment_id = NULL WHERE room_id IN ("
                     + "SELECT id FROM public.team_chat_rooms WHERE project_id = :projectId)", projectId);
+            deletedCounts.put("team_chat_attachments", execUpdate(
+                    "DELETE FROM public.team_chat_attachments WHERE room_id IN ("
+                            + "SELECT id FROM public.team_chat_rooms WHERE project_id = :projectId)", projectId));
             deletedCounts.put("team_chat_messages", execUpdate(
                     "DELETE FROM public.team_chat_messages WHERE room_id IN ("
                             + "SELECT id FROM public.team_chat_rooms WHERE project_id = :projectId)", projectId));

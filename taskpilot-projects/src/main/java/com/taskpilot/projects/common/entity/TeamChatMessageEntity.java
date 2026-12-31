@@ -34,6 +34,9 @@ public class TeamChatMessageEntity {
     @Column(name = "reply_to_id")
     private Long replyToId;
 
+    @Column(name = "attachment_id")
+    private Long attachmentId;
+
     @Column(name = "is_deleted", nullable = false)
     @Builder.Default
     private Boolean isDeleted = false;

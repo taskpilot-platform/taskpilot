@@ -77,7 +77,7 @@ class ReconciledFlywayIntegrationTest {
 
         var upgraded = flyway(url, "flyway_schema_history_v2");
         int pending = upgraded.info().pending().length;
-        assertThat(pending).isEqualTo(12); // V43 (main Egress) + V44..V54 (remediation + P9 adaptive + P10 analytics)
+        assertThat(pending).isEqualTo(13); // V43 (main Egress) + V44..V55 (remediation + P9 adaptive + P10 analytics + chat parity)
         assertThat(upgraded.migrate().migrationsExecuted).isEqualTo(pending);
         assertThat(upgraded.validateWithResult().validationSuccessful).isTrue();
         assertThat(upgraded.migrate().migrationsExecuted).isZero();
@@ -87,7 +87,7 @@ class ReconciledFlywayIntegrationTest {
                     .isEqualTo(v42Checksum);
             assertThat(scalar(connection,
                     "SELECT max(version::int) FROM taskpilot_migrations.flyway_schema_history_v2 WHERE success"))
-                    .isEqualTo("54");
+                    .isEqualTo("55");
             assertThat(scalar(connection, "SELECT email FROM public.users WHERE id=8002"))
                     .isEqualTo("existing-v42@example.invalid");
             assertThat(scalar(connection,
@@ -148,7 +148,7 @@ class ReconciledFlywayIntegrationTest {
         assertThat(f.migrate().migrationsExecuted).isZero();
         assertThatThrownBy(f::clean).isInstanceOf(FlywayException.class);
         try (var c = DriverManager.getConnection(url, "test", "test")) {
-            assertThat(scalar(c, "SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename LIKE 'team_chat_%'")).isEqualTo("4");
+            assertThat(scalar(c, "SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename LIKE 'team_chat_%'")).isEqualTo("5");
             assertThat(scalar(c, "SELECT count(*) FROM system_settings WHERE key_name='heuristic.weights'")).isEqualTo("1");
             assertThat(scalar(c, "SELECT has_table_privilege('anon','taskpilot_migrations.flyway_schema_history_v2','SELECT')")).isEqualTo("f");
             assertThat(scalar(c, "SELECT has_table_privilege('authenticated','taskpilot_migrations.flyway_schema_history_v2','INSERT')")).isEqualTo("f");

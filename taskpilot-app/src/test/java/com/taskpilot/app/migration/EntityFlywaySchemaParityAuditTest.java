@@ -66,6 +66,7 @@ class EntityFlywaySchemaParityAuditTest {
             CommentMentionEntity.class,
             LabelEntity.class,
             ProjectChatMessageEntity.class,
+            ProjectChatMessageReactionEntity.class,
             ProjectEntity.class,
             ProjectFileEntity.class,
             ProjectInvitationEntity.class,
@@ -74,6 +75,8 @@ class EntityFlywaySchemaParityAuditTest {
             ProjectMeetingParticipantEntity.class,
             ProjectMemberEntity.class,
             ProjectDeletionAuditEntity.class,
+            TeamChatAttachmentEntity.class,
+            TeamChatMessageEntity.class,
             UserProjectReconciliationStateEntity.class,
             SprintEntity.class,
             SprintClosureSnapshotEntity.class,
@@ -147,6 +150,8 @@ class EntityFlywaySchemaParityAuditTest {
                 "Migration V53__p9_adaptive_batch_learning.sql must exist in db/reconciled");
         assertTrue(sqlFiles.stream().anyMatch(p -> p.getFileName().toString().equals("V54__project_analytics_history.sql")),
                 "Migration V54__project_analytics_history.sql must exist in db/reconciled");
+        assertTrue(sqlFiles.stream().anyMatch(p -> p.getFileName().toString().equals("V55__chat_parity_reactions_and_attachments.sql")),
+                "Migration V55__chat_parity_reactions_and_attachments.sql must exist in db/reconciled");
     }
 
     @Test

@@ -1,14 +1,19 @@
 package com.taskpilot.projects.teamchat.service;
 
+import com.taskpilot.contracts.storage.StorageCleanupPort;
+import com.taskpilot.contracts.storage.StorageCleanupRequest;
+import com.taskpilot.contracts.storage.StorageObjectLocator;
 import com.taskpilot.contracts.user.dto.CurrentActor;
 import com.taskpilot.contracts.user.dto.UserProfileLiteDto;
 import com.taskpilot.contracts.user.port.out.UserProfilePort;
 import com.taskpilot.infrastructure.exception.BusinessException;
 import com.taskpilot.infrastructure.realtime.RealtimeAfterCommitDispatcher;
+import com.taskpilot.projects.common.entity.TeamChatAttachmentEntity;
 import com.taskpilot.projects.common.entity.TeamChatMessageEntity;
 import com.taskpilot.projects.common.entity.TeamChatMessageReactionEntity;
 import com.taskpilot.projects.common.entity.TeamChatRoomEntity;
 import com.taskpilot.projects.common.entity.TeamChatRoomMemberEntity;
+import com.taskpilot.projects.common.repository.TeamChatAttachmentRepository;
 import com.taskpilot.projects.common.repository.TeamChatMessageReactionRepository;
 import com.taskpilot.projects.common.repository.TeamChatMessageRepository;
 import com.taskpilot.projects.common.repository.TeamChatRoomMemberRepository;
@@ -43,6 +48,8 @@ public class TeamChatService {
     private final TeamChatRoomMemberRepository memberRepository;
     private final TeamChatMessageRepository messageRepository;
     private final TeamChatMessageReactionRepository reactionRepository;
+    private final TeamChatAttachmentRepository attachmentRepository;
+    private final StorageCleanupPort storageCleanupPort;
     private final UserProfilePort userProfilePort;
     private final SimpMessagingTemplate messagingTemplate;
 
@@ -78,7 +85,15 @@ public class TeamChatService {
             long unreadCount = computeUnreadCount(room.getId(), myMember);
 
             String lastPreview = lastMsgOpt
-                    .map(msg -> Boolean.TRUE.equals(msg.getIsDeleted()) ? "Tin nhắn đã thu hồi" : msg.getContent())
+                    .map(msg -> {
+                        if (Boolean.TRUE.equals(msg.getIsDeleted())) {
+                            return "Tin nhắn đã thu hồi";
+                        }
+                        if (msg.getAttachmentId() != null) {
+                            return "📎 " + msg.getContent();
+                        }
+                        return msg.getContent();
+                    })
                     .orElse(null);
             Instant lastAt = lastMsgOpt.map(TeamChatMessageEntity::getCreatedAt).orElse(room.getCreatedAt());
 
@@ -245,11 +260,23 @@ public class TeamChatService {
         Map<Long, List<TeamChatMessageReactionEntity>> reactionsByMsgId = reactions.stream()
                 .collect(Collectors.groupingBy(TeamChatMessageReactionEntity::getMessageId));
 
+        List<Long> attachmentIds = entities.stream()
+                .map(TeamChatMessageEntity::getAttachmentId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<Long, TeamChatAttachmentEntity> attachmentsById = attachmentIds.isEmpty()
+                ? Collections.emptyMap()
+                : attachmentRepository.findByIdIn(attachmentIds).stream()
+                        .filter(a -> Objects.equals(a.getRoomId(), roomId))
+                        .collect(Collectors.toMap(TeamChatAttachmentEntity::getId, a -> a, (a, b) -> a));
+
         return page.map(msg -> toMessageResponse(
                 msg,
                 profiles,
                 parentById.get(msg.getReplyToId()),
-                reactionsByMsgId.getOrDefault(msg.getId(), Collections.emptyList())));
+                reactionsByMsgId.getOrDefault(msg.getId(), Collections.emptyList()),
+                msg.getAttachmentId() != null ? attachmentsById.get(msg.getAttachmentId()) : null));
     }
 
     @Transactional
@@ -257,9 +284,27 @@ public class TeamChatService {
         Long senderId = actor.userId();
         TeamChatRoomEntity room = requireRoomAndMembership(roomId, senderId);
 
+        TeamChatAttachmentEntity attachment = null;
+        if (request.attachmentId() != null) {
+            attachment = attachmentRepository.findByIdAndRoomId(request.attachmentId(), roomId)
+                    .filter(att -> Objects.equals(att.getUploaderId(), senderId))
+                    .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND.value(),
+                            "Attachment not found in this chat room"));
+        }
+
         String trimmed = request.content() != null ? request.content().trim() : "";
-        if (trimmed.isEmpty()) {
+        if (trimmed.isEmpty() && attachment == null) {
             throw new BusinessException(HttpStatus.BAD_REQUEST.value(), "Message content cannot be blank");
+        }
+        String finalContent = !trimmed.isEmpty() ? trimmed : attachment.getOriginalName();
+        String finalType;
+        if (attachment != null) {
+            String ct = attachment.getContentType();
+            finalType = (ct != null && ct.toLowerCase(Locale.ROOT).startsWith("image/")) ? "IMAGE" : "FILE";
+        } else {
+            finalType = (request.messageType() != null && !request.messageType().isBlank())
+                    ? request.messageType()
+                    : "TEXT";
         }
 
         TeamChatMessageEntity parentEntity = null;
@@ -273,9 +318,10 @@ public class TeamChatService {
         TeamChatMessageEntity saved = messageRepository.save(TeamChatMessageEntity.builder()
                 .roomId(roomId)
                 .senderId(senderId)
-                .content(trimmed)
-                .messageType(request.messageType() != null && !request.messageType().isBlank() ? request.messageType() : "TEXT")
+                .content(finalContent)
+                .messageType(finalType)
                 .replyToId(parentEntity != null ? parentEntity.getId() : null)
+                .attachmentId(attachment != null ? attachment.getId() : null)
                 .isDeleted(false)
                 .createdAt(now)
                 .updatedAt(now)
@@ -290,7 +336,7 @@ public class TeamChatService {
             userIds.add(parentEntity.getSenderId());
         }
         Map<Long, UserProfileLiteDto> profiles = resolveProfiles(userIds);
-        TeamChatMessageResponse response = toMessageResponse(saved, profiles, parentEntity, Collections.emptyList());
+        TeamChatMessageResponse response = toMessageResponse(saved, profiles, parentEntity, Collections.emptyList(), attachment);
 
         broadcastEvent(roomId, TeamChatEventPayload.builder()
                 .eventType("MESSAGE")
@@ -340,7 +386,10 @@ public class TeamChatService {
 
         List<TeamChatMessageReactionEntity> updatedReactions =
                 reactionRepository.findByMessageIdOrderByCreatedAtAsc(messageId);
-        TeamChatMessageResponse updated = toMessageResponse(msg, resolveProfiles(userIds), parentEntity, updatedReactions);
+        TeamChatAttachmentEntity attachment = msg.getAttachmentId() != null
+                ? attachmentRepository.findByIdAndRoomId(msg.getAttachmentId(), roomId).orElse(null)
+                : null;
+        TeamChatMessageResponse updated = toMessageResponse(msg, resolveProfiles(userIds), parentEntity, updatedReactions, attachment);
 
         broadcastEvent(roomId, TeamChatEventPayload.builder()
                 .eventType("REACTION_UPDATED")
@@ -364,16 +413,37 @@ public class TeamChatService {
             throw new BusinessException(HttpStatus.FORBIDDEN.value(), "Only sender or room admin can delete this message");
         }
 
+        TeamChatRoomEntity room = roomRepository.findById(roomId)
+                .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND.value(), "Chat room not found"));
+
+        Long oldAttachmentId = msg.getAttachmentId();
         msg.setIsDeleted(true);
         msg.setContent("Tin nhắn đã được thu hồi");
+        msg.setAttachmentId(null);
         msg.setUpdatedAt(Instant.now());
         TeamChatMessageEntity saved = messageRepository.save(msg);
+
+        if (oldAttachmentId != null && !messageRepository.existsByAttachmentIdAndIdNot(oldAttachmentId, messageId)) {
+            attachmentRepository.findByIdAndRoomId(oldAttachmentId, roomId).ifPresent(att -> {
+                attachmentRepository.delete(att);
+                if (storageCleanupPort != null) {
+                    storageCleanupPort.enqueueCleanup(new StorageCleanupRequest(
+                            StorageObjectLocator.of(att.getStorageBucket(), att.getStorageKey()),
+                            "TEAM_CHAT_ATTACHMENT",
+                            String.valueOf(att.getId()),
+                            room.getProjectId(),
+                            null
+                    ));
+                }
+            });
+        }
 
         TeamChatMessageResponse updated = toMessageResponse(
                 saved,
                 resolveProfiles(Set.of(saved.getSenderId())),
                 null,
-                Collections.emptyList());
+                Collections.emptyList(),
+                null);
 
         broadcastEvent(roomId, TeamChatEventPayload.builder()
                 .eventType("MESSAGE_DELETED")
@@ -433,7 +503,8 @@ public class TeamChatService {
             TeamChatMessageEntity msg,
             Map<Long, UserProfileLiteDto> profiles,
             TeamChatMessageEntity parent,
-            List<TeamChatMessageReactionEntity> reactions) {
+            List<TeamChatMessageReactionEntity> reactions,
+            TeamChatAttachmentEntity attachment) {
         UserProfileLiteDto sender = profiles.get(msg.getSenderId());
         String senderName = sender != null && sender.fullName() != null ? sender.fullName() : "User #" + msg.getSenderId();
         String senderAvatar = sender != null ? sender.avatarUrl() : null;
@@ -464,20 +535,25 @@ public class TeamChatService {
                         .build())
                 .toList();
 
+        boolean deleted = Boolean.TRUE.equals(msg.getIsDeleted());
         return TeamChatMessageResponse.builder()
                 .id(msg.getId())
                 .roomId(msg.getRoomId())
                 .senderId(msg.getSenderId())
                 .senderName(senderName)
                 .senderAvatarUrl(senderAvatar)
-                .content(Boolean.TRUE.equals(msg.getIsDeleted()) ? "Tin nhắn đã được thu hồi" : msg.getContent())
+                .content(deleted ? "Tin nhắn đã được thu hồi" : msg.getContent())
                 .messageType(msg.getMessageType())
                 .replyToId(msg.getReplyToId())
                 .replyTo(replyPreview)
-                .isDeleted(Boolean.TRUE.equals(msg.getIsDeleted()))
+                .isDeleted(deleted)
                 .createdAt(msg.getCreatedAt())
                 .updatedAt(msg.getUpdatedAt())
                 .reactions(reactionSummaries)
+                .attachmentId(!deleted && attachment != null ? attachment.getId() : null)
+                .attachmentFileName(!deleted && attachment != null ? attachment.getOriginalName() : null)
+                .attachmentContentType(!deleted && attachment != null ? attachment.getContentType() : null)
+                .attachmentFileSize(!deleted && attachment != null ? attachment.getFileSize() : null)
                 .build();
     }
 

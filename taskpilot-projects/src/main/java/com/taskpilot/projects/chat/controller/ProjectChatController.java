@@ -5,6 +5,7 @@ import com.taskpilot.infrastructure.dto.ApiResponse;
 import com.taskpilot.projects.chat.dto.ChatMessageResponse;
 import com.taskpilot.projects.chat.dto.SendChatMessageRequest;
 import com.taskpilot.projects.chat.service.ProjectChatService;
+import com.taskpilot.projects.teamchat.dto.ToggleReactionRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -54,5 +55,20 @@ public class ProjectChatController {
             @Valid @RequestBody SendChatMessageRequest request) {
         return ApiResponse.created("Message sent successfully",
                 projectChatService.sendMessage(projectId, CurrentActorResolver.resolve(authentication), request));
+    }
+
+    @Operation(summary = "Toggle emoji reaction on a project chat message and broadcast over WebSocket")
+    @PostMapping("/messages/{messageId}/reactions/toggle")
+    public ApiResponse<ChatMessageResponse> toggleReaction(
+            @PathVariable Long projectId,
+            @PathVariable Long messageId,
+            Authentication authentication,
+            @Valid @RequestBody ToggleReactionRequest request) {
+        return ApiResponse.ok("Reaction updated",
+                projectChatService.toggleReaction(
+                        projectId,
+                        messageId,
+                        CurrentActorResolver.userId(authentication),
+                        request.emoji()));
     }
 }

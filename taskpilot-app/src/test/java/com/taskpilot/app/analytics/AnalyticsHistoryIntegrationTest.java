@@ -138,6 +138,7 @@ class AnalyticsHistoryIntegrationTest {
 
         Flyway latest = MigrationDatabaseConfiguration.configure(
                 Flyway.configure().dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword()))
+                .target("54")
                 .load();
         assertThat(latest.migrate().migrationsExecuted).isEqualTo(1);
         assertThat(latest.validateWithResult().validationSuccessful).isTrue();
