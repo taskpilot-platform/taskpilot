@@ -14,6 +14,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import javax.sql.DataSource;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -43,6 +44,12 @@ class MigrationSchemaIntegrationTest {
     @Timeout(150)
     void upgradedPublicMigrationStartsRealBackend() throws Exception {
         exercise("migration_upgrade_backend",true);
+    }
+
+    @Test
+    @Timeout(150)
+    void backendStartsWhenPooledSessionStillPointsAtMigrationSchema() throws Exception {
+        exercise("migration_stale_search_path_backend",true,true);
     }
 
     @Test
@@ -182,6 +189,10 @@ class MigrationSchemaIntegrationTest {
     }
 
     private void exercise(String database,boolean upgrade) throws Exception {
+        exercise(database,upgrade,false);
+    }
+
+    private void exercise(String database,boolean upgrade,boolean staleSearchPath) throws Exception {
         try(var c=DriverManager.getConnection(postgres.getJdbcUrl(),"test","test");var s=c.createStatement()) {
             s.execute("CREATE DATABASE "+database);
         }
@@ -221,6 +232,11 @@ class MigrationSchemaIntegrationTest {
                 r.next();assertThat(r.getInt(1)).isEqualTo(1);
             }
         }
+        if(staleSearchPath) try(var c=DriverManager.getConnection(url,"test","test");var s=c.createStatement()) {
+            // Flyway sets search_path per session while it applies a migration. A transaction-mode pooler
+            // can hand that same server session to the app afterwards, so start every session that way.
+            s.execute("ALTER DATABASE "+database+" SET search_path TO taskpilot_migrations, public");
+        }
         // Real application entry configuration, but NOT main(): never load the source .env.
         var properties=new ArrayList<>(List.of(
                 "--spring.profiles.active=dev","--server.port=0","--server.address=127.0.0.1",
@@ -242,6 +258,9 @@ class MigrationSchemaIntegrationTest {
         ));
         try(var context=SpringApplication.run(TaskPilotApplication.class,properties.toArray(String[]::new))) {
             assertThat(context.getBean(Flyway.class).getConfiguration().getDefaultSchema()).isEqualTo("taskpilot_migrations");
+            try(var c=context.getBean(DataSource.class).getConnection();var s=c.createStatement();var r=s.executeQuery("SELECT current_schema()")) {
+                r.next();assertThat(r.getString(1)).isEqualTo(staleSearchPath ? "taskpilot_migrations" : "public");
+            }
             try(var manager=context.getBean(EntityManagerFactory.class).createEntityManager()) {
                 var probe=manager.find(MigrationProbe.class,1L);
                 assertThat(probe).isNotNull();assertThat(probe.title).isEqualTo("PostgreSQL fixture");
