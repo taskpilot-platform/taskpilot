@@ -4,7 +4,9 @@ import com.taskpilot.contracts.project.port.out.ProjectDeliveryAuthorizationPort
 import com.taskpilot.contracts.user.dto.SystemNotificationCommandDto;
 import com.taskpilot.contracts.user.port.out.RealtimeSessionAuthorityPort;
 import com.taskpilot.infrastructure.notification.OneSignalService;
+import com.taskpilot.users.profile.service.UserPreferencesService;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
@@ -14,12 +16,23 @@ public class NotificationPushDispatcher {
     private final OneSignalService provider;
     private final RealtimeSessionAuthorityPort accounts;
     private final ObjectProvider<ProjectDeliveryAuthorizationPort> projects;
+    private final UserPreferencesService preferencesService;
 
-    public NotificationPushDispatcher(OneSignalService provider, RealtimeSessionAuthorityPort accounts,
-                                      ObjectProvider<ProjectDeliveryAuthorizationPort> projects) {
+    @Autowired
+    public NotificationPushDispatcher(OneSignalService provider,
+                                      RealtimeSessionAuthorityPort accounts,
+                                      ObjectProvider<ProjectDeliveryAuthorizationPort> projects,
+                                      @Autowired(required = false) UserPreferencesService preferencesService) {
         this.provider = provider;
         this.accounts = accounts;
         this.projects = projects;
+        this.preferencesService = preferencesService;
+    }
+
+    public NotificationPushDispatcher(OneSignalService provider,
+                                      RealtimeSessionAuthorityPort accounts,
+                                      ObjectProvider<ProjectDeliveryAuthorizationPort> projects) {
+        this(provider, accounts, projects, null);
     }
 
     @Async
@@ -35,9 +48,14 @@ public class NotificationPushDispatcher {
         } else {
             eligible = accounts.isAccountActiveInNewTx(command.targetUserId());
         }
-        if (eligible) {
-            provider.sendNotificationToUser(String.valueOf(command.targetUserId()), command.title(),
-                    command.message(), command.linkAction());
+        if (!eligible) {
+            return;
         }
+        if (preferencesService != null
+                && !preferencesService.resolveDelivery(command.targetUserId(), command.category()).push()) {
+            return;
+        }
+        provider.sendNotificationToUser(String.valueOf(command.targetUserId()), command.title(),
+                command.message(), command.linkAction());
     }
 }

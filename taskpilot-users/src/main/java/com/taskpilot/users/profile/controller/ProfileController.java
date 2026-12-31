@@ -9,8 +9,11 @@ import com.taskpilot.users.profile.dto.ChangePasswordRequest;
 import com.taskpilot.users.profile.dto.SelfDeactivateRequest;
 import com.taskpilot.users.profile.dto.UpdateAvailabilityRequest;
 import com.taskpilot.users.profile.dto.UpdateProfileRequest;
+import com.taskpilot.users.profile.dto.UpdateUserPreferencesRequest;
+import com.taskpilot.users.profile.dto.UserPreferencesResponse;
 import com.taskpilot.users.profile.dto.UserProfileResponse;
 import com.taskpilot.users.profile.service.ProfileService;
+import com.taskpilot.users.profile.service.UserPreferencesService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -27,6 +30,7 @@ import org.springframework.web.multipart.MultipartFile;
 public class ProfileController {
 
     private final ProfileService profileService;
+    private final UserPreferencesService userPreferencesService;
     private final CredentialLinkService credentialLinkService;
 
     @Operation(summary = "View Profile", description = "Get current user profile information.")
@@ -48,6 +52,24 @@ public class ProfileController {
     public ApiResponse<UserProfileResponse> updateAvailability(@Valid @RequestBody UpdateAvailabilityRequest request) {
         return ApiResponse.ok("Availability updated successfully",
                 profileService.updateAvailability(request));
+    }
+
+    @Operation(summary = "Get User Preferences", description = "Get current user's personal notification, calendar, and chat preferences.")
+    @GetMapping("/preferences")
+    public ApiResponse<UserPreferencesResponse> getPreferences(Authentication authentication) {
+        long userId = CurrentActorResolver.userId(authentication);
+        return ApiResponse.ok("Preferences retrieved successfully",
+                userPreferencesService.getPreferences(userId));
+    }
+
+    @Operation(summary = "Update User Preferences", description = "Update current user's personal notification, calendar, and chat preferences.")
+    @PutMapping("/preferences")
+    public ApiResponse<UserPreferencesResponse> updatePreferences(
+            @Valid @RequestBody UpdateUserPreferencesRequest request,
+            Authentication authentication) {
+        long userId = CurrentActorResolver.userId(authentication);
+        return ApiResponse.ok("Preferences updated successfully",
+                userPreferencesService.updatePreferences(userId, request));
     }
 
     @Operation(summary = "Upload Avatar", description = "Upload a new avatar image (max 1MB, PNG/JPEG/WebP).")

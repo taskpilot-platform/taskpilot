@@ -77,6 +77,7 @@ class EntityFlywaySchemaParityAuditTest {
             ProjectDeletionAuditEntity.class,
             TeamChatAttachmentEntity.class,
             TeamChatMessageEntity.class,
+            com.taskpilot.users.common.entity.UserPreferencesEntity.class,
             UserProjectReconciliationStateEntity.class,
             SprintEntity.class,
             SprintClosureSnapshotEntity.class,
@@ -152,6 +153,8 @@ class EntityFlywaySchemaParityAuditTest {
                 "Migration V54__project_analytics_history.sql must exist in db/reconciled");
         assertTrue(sqlFiles.stream().anyMatch(p -> p.getFileName().toString().equals("V55__chat_parity_reactions_and_attachments.sql")),
                 "Migration V55__chat_parity_reactions_and_attachments.sql must exist in db/reconciled");
+        assertTrue(sqlFiles.stream().anyMatch(p -> p.getFileName().toString().equals("V56__user_preferences.sql")),
+                "Migration V56__user_preferences.sql must exist in db/reconciled");
     }
 
     @Test

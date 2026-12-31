@@ -77,7 +77,7 @@ class ReconciledFlywayIntegrationTest {
 
         var upgraded = flyway(url, "flyway_schema_history_v2");
         int pending = upgraded.info().pending().length;
-        assertThat(pending).isEqualTo(13); // V43 (main Egress) + V44..V55 (remediation + P9 adaptive + P10 analytics + chat parity)
+        assertThat(pending).isEqualTo(14); // V43 (main Egress) + V44..V56 (remediation + P9 adaptive + P10 analytics + chat parity + user preferences)
         assertThat(upgraded.migrate().migrationsExecuted).isEqualTo(pending);
         assertThat(upgraded.validateWithResult().validationSuccessful).isTrue();
         assertThat(upgraded.migrate().migrationsExecuted).isZero();
@@ -87,7 +87,15 @@ class ReconciledFlywayIntegrationTest {
                     .isEqualTo(v42Checksum);
             assertThat(scalar(connection,
                     "SELECT max(version::int) FROM taskpilot_migrations.flyway_schema_history_v2 WHERE success"))
-                    .isEqualTo("55");
+                    .isEqualTo("56");
+            assertThat(scalar(connection, "SELECT to_regclass('public.user_preferences')::text"))
+                    .isEqualTo("user_preferences");
+            assertThat(scalar(connection,
+                    "SELECT relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname='user_preferences'"))
+                    .isEqualTo("t");
+            assertThat(scalar(connection,
+                    "SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='user_preferences' AND policyname='deny_all_user_preferences'"))
+                    .isEqualTo("1");
             assertThat(scalar(connection, "SELECT email FROM public.users WHERE id=8002"))
                     .isEqualTo("existing-v42@example.invalid");
             assertThat(scalar(connection,
