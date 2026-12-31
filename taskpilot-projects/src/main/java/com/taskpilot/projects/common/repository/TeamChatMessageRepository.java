@@ -21,4 +21,6 @@ public interface TeamChatMessageRepository extends JpaRepository<TeamChatMessage
     long countByRoomIdAndIdGreaterThan(Long roomId, Long lastReadMessageId);
 
     long countByRoomId(Long roomId);
+
+    boolean existsByAttachmentIdAndIdNot(Long attachmentId, Long id);
 }

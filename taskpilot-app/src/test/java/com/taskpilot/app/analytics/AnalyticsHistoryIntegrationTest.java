@@ -136,11 +136,12 @@ class AnalyticsHistoryIntegrationTest {
             }
         }
 
-        Flyway latest = MigrationDatabaseConfiguration.configure(
+        Flyway v54 = MigrationDatabaseConfiguration.configure(
                 Flyway.configure().dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword()))
+                .target("54")
                 .load();
-        assertThat(latest.migrate().migrationsExecuted).isEqualTo(1);
-        assertThat(latest.validateWithResult().validationSuccessful).isTrue();
+        assertThat(v54.migrate().migrationsExecuted).isEqualTo(1);
+        assertThat(v54.validateWithResult().validationSuccessful).isTrue();
 
         try (Connection c = DriverManager.getConnection(
                 postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
@@ -149,6 +150,12 @@ class AnalyticsHistoryIntegrationTest {
             rsEpoch.next();
             upgradeEpochStartedAt = rsEpoch.getTimestamp(1).toInstant();
         }
+
+        Flyway latest = MigrationDatabaseConfiguration.configure(
+                Flyway.configure().dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword()))
+                .load();
+        latest.migrate();
+        assertThat(latest.validateWithResult().validationSuccessful).isTrue();
 
         context = new SpringApplicationBuilder(TaskPilotApplication.class, AnalyticsHistoryTestConfig.class)
                 .run(appArgs());

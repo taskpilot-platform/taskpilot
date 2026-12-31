@@ -19,7 +19,11 @@ public record TeamChatMessageResponse(
         boolean isDeleted,
         Instant createdAt,
         Instant updatedAt,
-        List<ReactionSummary> reactions
+        List<ReactionSummary> reactions,
+        Long attachmentId,
+        String attachmentFileName,
+        String attachmentContentType,
+        Long attachmentFileSize
 ) {
     @Builder
     public record ReplyPreview(

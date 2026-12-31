@@ -1,13 +1,17 @@
 package com.taskpilot.projects.teamchat.service;
 
+import com.taskpilot.contracts.storage.StorageCleanupPort;
+import com.taskpilot.contracts.storage.StorageCleanupRequest;
 import com.taskpilot.contracts.user.dto.CurrentActor;
 import com.taskpilot.contracts.user.dto.UserProfileLiteDto;
 import com.taskpilot.contracts.user.port.out.UserProfilePort;
 import com.taskpilot.infrastructure.exception.BusinessException;
+import com.taskpilot.projects.common.entity.TeamChatAttachmentEntity;
 import com.taskpilot.projects.common.entity.TeamChatMessageEntity;
 import com.taskpilot.projects.common.entity.TeamChatMessageReactionEntity;
 import com.taskpilot.projects.common.entity.TeamChatRoomEntity;
 import com.taskpilot.projects.common.entity.TeamChatRoomMemberEntity;
+import com.taskpilot.projects.common.repository.TeamChatAttachmentRepository;
 import com.taskpilot.projects.common.repository.TeamChatMessageReactionRepository;
 import com.taskpilot.projects.common.repository.TeamChatMessageRepository;
 import com.taskpilot.projects.common.repository.TeamChatRoomMemberRepository;
@@ -44,6 +48,10 @@ class TeamChatServiceTest {
     private TeamChatMessageRepository messageRepository;
     @Mock
     private TeamChatMessageReactionRepository reactionRepository;
+    @Mock
+    private TeamChatAttachmentRepository attachmentRepository;
+    @Mock
+    private StorageCleanupPort storageCleanupPort;
     @Mock
     private UserProfilePort userProfilePort;
     @Mock
@@ -146,5 +154,78 @@ class TeamChatServiceTest {
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> teamChatService.toggleReaction(55L, 1L, 10L, "👍"));
         assertEquals(HttpStatus.FORBIDDEN.value(), ex.getStatus());
+    }
+
+    @Test
+    void sendMessage_attachmentOnly_derivesImageTypeAndFilename() {
+        TeamChatRoomEntity room = TeamChatRoomEntity.builder().id(55L).name("War Room").createdBy(10L).build();
+        TeamChatRoomMemberEntity membership = TeamChatRoomMemberEntity.builder().roomId(55L).userId(10L).role("MEMBER").build();
+        TeamChatAttachmentEntity att = TeamChatAttachmentEntity.builder()
+                .id(77L).roomId(55L).uploaderId(10L).originalName("shot.png")
+                .contentType("image/png").fileSize(1234L).storageKey("team-chat/55/attachments/k-shot.png")
+                .storageBucket("documents").build();
+
+        when(roomRepository.findById(55L)).thenReturn(Optional.of(room));
+        when(memberRepository.findByRoomIdAndUserId(55L, 10L)).thenReturn(Optional.of(membership));
+        when(attachmentRepository.findByIdAndRoomId(77L, 55L)).thenReturn(Optional.of(att));
+        when(messageRepository.save(any(TeamChatMessageEntity.class))).thenAnswer(inv -> {
+            TeamChatMessageEntity e = inv.getArgument(0);
+            e.setId(200L);
+            return e;
+        });
+        when(userProfilePort.findLiteByIds(Set.of(10L))).thenReturn(List.of(new UserProfileLiteDto(10L, "Alice", null)));
+
+        TeamChatMessageResponse res = teamChatService.sendMessage(
+                55L, actor, new SendTeamChatMessageRequest("   ", "TEXT", null, 77L));
+
+        assertEquals("IMAGE", res.messageType());
+        assertEquals("shot.png", res.content());
+        assertEquals(77L, res.attachmentId());
+        assertEquals("shot.png", res.attachmentFileName());
+    }
+
+    @Test
+    void sendMessage_rejectsBlankWithoutAttachmentAndForeignUploaderAttachment() {
+        TeamChatRoomEntity room = TeamChatRoomEntity.builder().id(55L).name("War Room").createdBy(10L).build();
+        TeamChatRoomMemberEntity membership = TeamChatRoomMemberEntity.builder().roomId(55L).userId(10L).role("MEMBER").build();
+        when(roomRepository.findById(55L)).thenReturn(Optional.of(room));
+        when(memberRepository.findByRoomIdAndUserId(55L, 10L)).thenReturn(Optional.of(membership));
+
+        BusinessException blank = assertThrows(BusinessException.class,
+                () -> teamChatService.sendMessage(55L, actor, new SendTeamChatMessageRequest("  ", "TEXT", null, null)));
+        assertEquals(400, blank.getStatus());
+
+        TeamChatAttachmentEntity otherUserAtt = TeamChatAttachmentEntity.builder()
+                .id(88L).roomId(55L).uploaderId(999L).originalName("secret.pdf").build();
+        when(attachmentRepository.findByIdAndRoomId(88L, 55L)).thenReturn(Optional.of(otherUserAtt));
+        BusinessException notFound = assertThrows(BusinessException.class,
+                () -> teamChatService.sendMessage(55L, actor, new SendTeamChatMessageRequest("hi", "FILE", null, 88L)));
+        assertEquals(404, notFound.getStatus());
+    }
+
+    @Test
+    void deleteMessage_clearsAttachmentAndEnqueuesCleanupWhenUnreferenced() {
+        TeamChatRoomEntity room = TeamChatRoomEntity.builder().id(55L).name("War Room").projectId(12L).createdBy(10L).build();
+        TeamChatRoomMemberEntity membership = TeamChatRoomMemberEntity.builder().roomId(55L).userId(10L).role("OWNER").build();
+        TeamChatMessageEntity msg = TeamChatMessageEntity.builder()
+                .id(300L).roomId(55L).senderId(10L).content("pic.png").attachmentId(77L).isDeleted(false).build();
+        TeamChatAttachmentEntity att = TeamChatAttachmentEntity.builder()
+                .id(77L).roomId(55L).uploaderId(10L).originalName("pic.png")
+                .storageKey("team-chat/55/attachments/k-pic.png").storageBucket("documents").build();
+
+        when(memberRepository.findByRoomIdAndUserId(55L, 10L)).thenReturn(Optional.of(membership));
+        when(messageRepository.findByIdAndRoomId(300L, 55L)).thenReturn(Optional.of(msg));
+        when(roomRepository.findById(55L)).thenReturn(Optional.of(room));
+        when(messageRepository.save(any(TeamChatMessageEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(messageRepository.existsByAttachmentIdAndIdNot(77L, 300L)).thenReturn(false);
+        when(attachmentRepository.findByIdAndRoomId(77L, 55L)).thenReturn(Optional.of(att));
+        when(userProfilePort.findLiteByIds(Set.of(10L))).thenReturn(List.of(new UserProfileLiteDto(10L, "Alice", null)));
+
+        TeamChatMessageResponse res = teamChatService.deleteMessage(55L, 300L, 10L);
+
+        assertTrue(res.isDeleted());
+        assertNull(res.attachmentId());
+        verify(attachmentRepository).delete(att);
+        verify(storageCleanupPort).enqueueCleanup(any(StorageCleanupRequest.class));
     }
 }

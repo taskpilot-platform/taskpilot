@@ -7,6 +7,8 @@ import com.taskpilot.infrastructure.exception.BusinessException;
 import com.taskpilot.projects.chat.dto.ChatMessageResponse;
 import com.taskpilot.projects.chat.dto.SendChatMessageRequest;
 import com.taskpilot.projects.common.entity.ProjectChatMessageEntity;
+import com.taskpilot.projects.common.entity.ProjectChatMessageReactionEntity;
+import com.taskpilot.projects.common.repository.ProjectChatMessageReactionRepository;
 import com.taskpilot.projects.common.repository.ProjectChatMessageRepository;
 import com.taskpilot.projects.common.repository.ProjectFileRepository;
 import com.taskpilot.projects.common.service.ProjectSecurityService;
@@ -44,6 +46,9 @@ class ProjectChatServiceTest {
 
     @Mock
     private ProjectChatBroadcaster broadcaster;
+
+    @Mock
+    private ProjectChatMessageReactionRepository reactionRepository;
 
     @InjectMocks
     private ProjectChatService projectChatService;
@@ -162,5 +167,55 @@ class ProjectChatServiceTest {
 
         assertEquals(403, ex.getStatus());
         verifyNoInteractions(chatMessageRepository);
+    }
+
+    @Test
+    void toggleReaction_addsAndBroadcastsReaction() {
+        ProjectChatMessageEntity entity = ProjectChatMessageEntity.builder()
+                .id(101L).projectId(projectId).senderId(userId).content("Ship it").messageType("TEXT").build();
+        when(chatMessageRepository.findByIdAndProjectIdForUpdate(101L, projectId)).thenReturn(Optional.of(entity));
+        when(reactionRepository.findByMessageIdAndUserIdAndEmoji(101L, userId, "👍")).thenReturn(Optional.empty());
+        when(reactionRepository.findByMessageIdOrderByCreatedAtAsc(101L)).thenReturn(List.of(
+                ProjectChatMessageReactionEntity.builder().projectId(projectId).messageId(101L).userId(userId).emoji("👍").build()
+        ));
+        when(userProfilePort.findLiteById(userId)).thenReturn(Optional.of(new UserProfileLiteDto(userId, "Alice", null)));
+
+        ChatMessageResponse response = projectChatService.toggleReaction(projectId, 101L, userId, "👍");
+
+        verify(reactionRepository).save(any(ProjectChatMessageReactionEntity.class));
+        assertEquals(1, response.reactions().size());
+        assertEquals("👍", response.reactions().getFirst().emoji());
+        assertEquals(1L, response.reactions().getFirst().count());
+        verify(broadcaster).broadcast(projectId, response);
+    }
+
+    @Test
+    void toggleReaction_removesExistingReaction() {
+        ProjectChatMessageEntity entity = ProjectChatMessageEntity.builder()
+                .id(101L).projectId(projectId).senderId(userId).content("Ship it").messageType("TEXT").build();
+        ProjectChatMessageReactionEntity existing = ProjectChatMessageReactionEntity.builder()
+                .id(9L).projectId(projectId).messageId(101L).userId(userId).emoji("🔥").build();
+        when(chatMessageRepository.findByIdAndProjectIdForUpdate(101L, projectId)).thenReturn(Optional.of(entity));
+        when(reactionRepository.findByMessageIdAndUserIdAndEmoji(101L, userId, "🔥")).thenReturn(Optional.of(existing));
+        when(reactionRepository.findByMessageIdOrderByCreatedAtAsc(101L)).thenReturn(List.of());
+        when(userProfilePort.findLiteById(userId)).thenReturn(Optional.of(new UserProfileLiteDto(userId, "Alice", null)));
+
+        ChatMessageResponse response = projectChatService.toggleReaction(projectId, 101L, userId, "🔥");
+
+        verify(reactionRepository).delete(existing);
+        assertTrue(response.reactions().isEmpty());
+        verify(broadcaster).broadcast(projectId, response);
+    }
+
+    @Test
+    void toggleReaction_rejectsInvalidEmojiAndForeignMessage() {
+        BusinessException badEmoji = assertThrows(BusinessException.class,
+                () -> projectChatService.toggleReaction(projectId, 101L, userId, "   "));
+        assertEquals(400, badEmoji.getStatus());
+
+        when(chatMessageRepository.findByIdAndProjectIdForUpdate(999L, projectId)).thenReturn(Optional.empty());
+        BusinessException notFound = assertThrows(BusinessException.class,
+                () -> projectChatService.toggleReaction(projectId, 999L, userId, "👍"));
+        assertEquals(404, notFound.getStatus());
     }
 }
