@@ -58,6 +58,9 @@ spring:
     database-platform: org.hibernate.dialect.PostgreSQLDialect
     properties:
       hibernate:
+        # Business tables live in public. Without this, Hibernate looks in current_schema(), and a
+        # transaction-mode pooler can hand it a session that Flyway left pointing at taskpilot_migrations.
+        default_schema: public
         dialect: org.hibernate.dialect.PostgreSQLDialect
         jdbc:
           "[time_zone]": UTC

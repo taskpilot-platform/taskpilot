@@ -70,6 +70,7 @@ Ví dụ A và B cùng viết V43: nếu chưa ai áp vào DB chung, A merge V43
 - App tự chạy Flyway lúc startup. Chạy nhánh local có migration chưa merge với `.env` trỏ DB chung sẽ áp SQL đó ngay. Không dùng cách này để thử SQL.
 - Giữ validate bật, baseline-on-migrate false, out-of-order false, clean disabled. Không `repair` checksum, xóa history hay reset DB chung để che xung đột.
 - Vì code local/deployment cùng dùng schema, ưu tiên thêm cột tương thích, nullable/default/backfill hợp lý. Việc đổi tên/xóa cột hoặc siết constraint phải xét code đang chạy; lên số V đúng không tự làm SQL an toàn.
+- Giữ `hibernate.default_schema: public` trong `application.yml`. Cổng `6543` của Supabase là transaction pooler, nhiều client dùng chung một kết nối thật. Khi có migration để chạy, Flyway đổi `search_path` sang `taskpilot_migrations` và kết nối đó có thể quay lại pool mà chưa được trả về như cũ. Bỏ dòng này thì sau một lần deploy có migration, app có thể không khởi động được với lỗi `Schema validation: missing table [...]` dù bảng vẫn còn đủ.
 - Sau deploy: kiểm tra app health, Flyway validate và luồng bị ảnh hưởng. Helper đọc được version không đồng nghĩa deploy/app khỏe hoặc SQL đúng nghiệp vụ.
 
 ## CI không cần credential chung
