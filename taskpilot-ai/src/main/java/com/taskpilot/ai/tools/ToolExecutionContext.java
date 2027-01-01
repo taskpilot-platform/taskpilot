@@ -65,9 +65,24 @@ public final class ToolExecutionContext {
         return ctx == null ? "" : ctx.userInput();
     }
 
-    /** allowedTools: the tools offered to the model in this round; null when no model is involved. */
-    public record Context(Long userId, Long sessionId, String userInput, java.util.Collection<String> allowedTools, CurrentActor actor) {
-        public Context(Long userId, Long sessionId, String userInput, java.util.Collection<String> allowedTools, CurrentActor actor) {
+    /** A proposal names every record it touches, whatever the tool wrote: people agree to names, not to numbers. */
+    public static String nameRecords(String summary) {
+        Context ctx = get();
+        StringBuilder named = new StringBuilder(summary == null ? "" : summary);
+        if (ctx != null) {
+            ctx.recordNames().stream().filter(name -> named.indexOf(name) < 0).forEach(name -> named.append(" · ").append(name));
+        }
+        return named.toString();
+    }
+
+    /**
+     * allowedTools: the tools offered to the model in this round; null when no model is involved.
+     * recordNames: what the records are called that the running tool was given.
+     */
+    public record Context(Long userId, Long sessionId, String userInput, java.util.Collection<String> allowedTools, CurrentActor actor,
+            java.util.Collection<String> recordNames) {
+        public Context(Long userId, Long sessionId, String userInput, java.util.Collection<String> allowedTools, CurrentActor actor,
+                java.util.Collection<String> recordNames) {
             // Flexible Constructor Body: pre-assignment validation and sanitization
             if (userInput != null && userInput.length() > 10000) {
                 userInput = userInput.substring(0, 10000);
@@ -77,6 +92,15 @@ public final class ToolExecutionContext {
             this.userInput = userInput;
             this.allowedTools = allowedTools;
             this.actor = actor;
+            this.recordNames = recordNames;
+        }
+
+        public Context(Long userId, Long sessionId, String userInput, java.util.Collection<String> allowedTools, CurrentActor actor) {
+            this(userId, sessionId, userInput, allowedTools, actor, java.util.List.of());
+        }
+
+        public Context with(java.util.Collection<String> names) {
+            return new Context(userId, sessionId, userInput, allowedTools, actor, names);
         }
 
         public Context(Long userId, Long sessionId, String userInput, java.util.Collection<String> allowedTools) {

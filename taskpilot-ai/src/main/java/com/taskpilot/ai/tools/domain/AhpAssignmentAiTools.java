@@ -68,7 +68,7 @@ public class AhpAssignmentAiTools {
                 taskCommandPort, pendingAiActionService, null);
     }
 
-    @Tool("Get the workload snapshot of all members in a project by project ID.")
+    @Tool("Get the workload snapshot of all members in a project. Does not tell who suits a task.")
     public List<MemberWorkloadDto> getMemberWorkload(@P("The ID of the project") String projectId) {
         log.info("[AiTool] getMemberWorkload called for project {}", projectId);
         Long userId = ToolExecutionContext.requireUserId();
@@ -76,7 +76,7 @@ public class AhpAssignmentAiTools {
     }
 
 
-    @Tool("Search and list members in a specific project. All filters except projectId are optional. Supports sorting.")
+    @Tool("Search and list members in a specific project, unranked. Does not tell who suits a task. All filters except projectId are optional. Supports sorting.")
     public Object queryProjectMembers(
             @P("The ID of the project") String projectId,
             @P("Optional. Role to filter by (e.g. MANAGER, MEMBER). Can be null/empty.") String role,
@@ -123,7 +123,8 @@ public class AhpAssignmentAiTools {
                 .limit(limit != null ? Math.max(1, Math.min(limit, 20)) : 10)
                 .collect(Collectors.toList());
 
-        return Map.of("results", filtered, "totalMatched", filtered.size());
+        return Map.of("results", filtered, "totalMatched", filtered.size(),
+                "note", "Unranked list. Who should do a task is answered by recommendTaskAssignmentCandidates only.");
     }
 
 
@@ -363,7 +364,7 @@ public class AhpAssignmentAiTools {
     }
 
 
-    @Tool("Recommend and compare candidates specifically for a task ID, reading its metrics automatically. Supports filters. Read-only.")
+    @Tool("Who should do a task: ranks the project's members for it, exactly as the task page does. The only source for this answer. Supports filters. Read-only.")
     public AutoAssignmentResponse recommendTaskAssignmentCandidates(
             @P("The ID of the task") String taskId,
             @P("Optional comma-separated required skill names or IDs. Use this when the task is missing skills and the user provided them in a form.") String skills,

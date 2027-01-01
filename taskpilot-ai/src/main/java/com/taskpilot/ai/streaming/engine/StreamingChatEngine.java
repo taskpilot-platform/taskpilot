@@ -421,6 +421,10 @@ public class StreamingChatEngine {
             if (routingService.continuesAssignment(userInput, history)) {
                 addIfAbsent(needed, ASSIGNMENT_TOOLS);
             }
+            history.stream().filter(AiMessage.class::isInstance).map(AiMessage.class::cast).filter(AiMessage::hasToolExecutionRequests)
+                    .flatMap(message -> message.toolExecutionRequests().stream())
+                    .filter(call -> ToolCallingRegistryService.TOOL_FINDER.equals(call.name()))
+                    .forEach(call -> addIfAbsent(needed, toolCallingRegistryService.openedTools(call.arguments())));
             String latestAnswer = latestAnswer(sessionId);
             List<String> proposed = PROPOSED_TOOL_PATTERN.matcher(latestAnswer).results()
                     .map(match -> match.group(1)).distinct().toList();

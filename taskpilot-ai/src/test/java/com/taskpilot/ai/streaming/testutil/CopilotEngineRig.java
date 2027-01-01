@@ -1,6 +1,11 @@
 package com.taskpilot.ai.streaming.testutil;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.taskpilot.contracts.workspace.meeting.ProjectMeetingPort;
+import com.taskpilot.contracts.aiquery.port.out.TaskCommandPort;
+import com.taskpilot.contracts.aiquery.port.out.SprintQueryPort;
+import com.taskpilot.ai.tools.support.ToolReferences;
+import com.taskpilot.ai.service.AiToolResultCache;
 import com.taskpilot.ai.config.AiModelConfig;
 import com.taskpilot.ai.context.ChatHistoryCompactor;
 import com.taskpilot.ai.context.ChatMessageSanitizer;
@@ -183,7 +188,8 @@ public final class CopilotEngineRig {
         when(heuristics.getCurrentMode()).thenReturn("BALANCED");
         prompts = new SystemPromptBuilder(users, heuristics, routing, mock(ProjectInsightsPort.class));
 
-        registry = new ToolCallingRegistryService(facadeWithoutData(), routing, new ToolSelectionPolicy()) {
+        registry = new ToolCallingRegistryService(facadeWithoutData(), routing, new ToolSelectionPolicy(), null, new AiToolResultCache(),
+                new ToolReferences(mock(ProjectInsightsPort.class), mock(TaskCommandPort.class), mock(ProjectMeetingPort.class), mock(SprintQueryPort.class))) {
             @Override
             public String execute(ToolExecutionRequest request) {
                 executedTools.add(request);
