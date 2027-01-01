@@ -6,6 +6,7 @@ import com.taskpilot.ai.routing.CandidateChainBuilder;
 import com.taskpilot.ai.routing.CopilotModelPolicy;
 import com.taskpilot.ai.routing.CopilotRoutingProperties;
 import com.taskpilot.ai.routing.ModelCandidate;
+import com.taskpilot.ai.tools.selection.ToolSelectionPolicy;
 import com.taskpilot.ai.util.TokenEstimationUtil;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
@@ -439,7 +440,8 @@ public class SmartRoutingService {
     }
 
     /**
-     * True when only a tool can serve the message: a command, a confirmation, or a lookup of the user's own records.
+     * True when only a tool can serve the message: a command, a confirmation, a lookup of the user's own records, or
+     * the question who should do a task.
      * Any other message may just as well be answered in words.
      */
     public boolean expectsToolCall(String userMessage, List<ChatMessage> history) {
@@ -450,6 +452,7 @@ public class SmartRoutingService {
         return isWriteIntent(userMessage)
                 || isPendingActionConfirmation(userMessage, normalized)
                 || continuesAssignment(userMessage, history)
+                || ToolSelectionPolicy.asksWhoShouldDoATask(userMessage)
                 || (RECORD_LOOKUP_PATTERN.matcher(normalized).find() && !INQUIRY_FRAME_PATTERN.matcher(normalized).find());
     }
 
