@@ -8,6 +8,8 @@ import com.taskpilot.contracts.workspace.meeting.MeetingSourceKind;
 import com.taskpilot.contracts.workspace.meeting.MeetingSourceTextDto;
 import com.taskpilot.contracts.workspace.meeting.MeetingSummaryDto;
 import com.taskpilot.contracts.workspace.meeting.ProjectMeetingPort;
+import dev.langchain4j.model.chat.ChatModel;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -124,5 +126,25 @@ class MeetingSummarizationServiceTest {
         assertThat(result.sourceUsed()).isEqualTo(MeetingSourceKind.NOTES);
 
         verify(projectMeetingPort).saveAiSummary(eq(10L), eq(3L), anyString(), eq("NOTES"), eq(100L));
+    }
+
+    @Test
+    void theModelLearnsWhenThePeopleMetSoThatADateWithoutAYearIsNotGuessed() {
+        ChatModel model = Mockito.mock(ChatModel.class);
+        when(chatModelProvider.getIfAvailable()).thenReturn(model);
+        when(model.chat(anyString())).thenReturn("{\"overview\":\"Chốt việc\",\"keyDecisions\":[],\"actionItems\":[],\"openQuestions\":[]}");
+        // 00:30 on 28 December in Vietnam is still 27 December in UTC
+        MeetingListItemDto meeting = new MeetingListItemDto(4L, "Họp kế hoạch", "ENDED", null, null,
+                Instant.parse("2026-12-27T17:30:00Z"), null, 100L, "Ngọc", false, false, true, false);
+        when(projectMeetingPort.getMeetingDetails(10L, 4L, 100L)).thenReturn(
+                new MeetingDetailDto(meeting, null, Collections.emptyList(), null, null, null, null));
+        when(projectMeetingPort.getMeetingSourceText(10L, 4L, 100L)).thenReturn(new MeetingSourceTextDto(4L, "Họp kế hoạch",
+                "Vy: Tôi làm xong trước ngày 8 tháng 1.", null, null, Collections.emptyList(), MeetingSourceKind.TRANSCRIPT, Instant.now()));
+
+        service.summarizeMeeting(10L, 4L, null, true, 100L);
+
+        ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
+        verify(model).chat(prompt.capture());
+        assertThat(prompt.getValue()).contains("Cuộc họp diễn ra ngày 2026-12-28.").contains("Nội dung cuộc họp:").contains("ngày 8 tháng 1");
     }
 }

@@ -18,6 +18,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -29,6 +30,8 @@ import java.util.regex.Pattern;
 @Slf4j
 @Service
 public class MeetingSummarizationService {
+
+    private static final ZoneId MEETING_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
 
     private final ProjectMeetingPort projectMeetingPort;
     private final ObjectMapper objectMapper;
@@ -95,7 +98,8 @@ public class MeetingSummarizationService {
         ChatModel chatModel = chatModelProvider.getIfAvailable();
         if (chatModel != null && !unifiedContent.isBlank()) {
             try {
-                summary = generateLlmSummary(chatModel, meetingId, sourceText.title(), unifiedContent, sourceUsed);
+                summary = generateLlmSummary(chatModel, meetingId, sourceText.title(), unifiedContent, sourceUsed,
+                        heldOn(projectId, meetingId, requesterUserId));
             } catch (Exception e) {
                 log.warn("[MeetingSummarization] LLM summarization failed: {}. Falling back to heuristic extractor.", e.getMessage());
             }
@@ -180,12 +184,23 @@ public class MeetingSummarizationService {
         return sb.toString().trim();
     }
 
+    /** People say "the 8th of January" without a year. The model can only guess it unless it knows when they met. */
+    private LocalDate heldOn(Long projectId, Long meetingId, Long requesterUserId) {
+        MeetingDetailDto details = projectMeetingPort.getMeetingDetails(projectId, meetingId, requesterUserId);
+        if (details == null || details.meeting() == null) {
+            return null;
+        }
+        Instant start = details.meeting().startedAt() != null ? details.meeting().startedAt() : details.meeting().scheduledStartTime();
+        return start == null ? null : LocalDate.ofInstant(start, MEETING_ZONE);
+    }
+
     private MeetingSummaryDto generateLlmSummary(
             ChatModel chatModel,
             Long meetingId,
             String title,
             String unifiedContent,
-            MeetingSourceKind sourceUsed) {
+            MeetingSourceKind sourceUsed,
+            LocalDate heldOn) {
 
         String prompt = """
                 Bạn là trợ lý AI chuyên tóm tắt các cuộc họp dự án. Hãy đọc nội dung cuộc họp sau và trích xuất thành định dạng JSON hợp lệ:
@@ -206,7 +221,10 @@ public class MeetingSummarizationService {
                   "openQuestions": ["Câu hỏi còn tồn đọng hoặc chưa được giải quyết"]
                 }
                 LƯU Ý: Chỉ trả về duy nhất chuỗi JSON hợp lệ, không bọc markdown ```json và không có văn bản giải thích.
-                
+                """ + (heldOn == null ? "" : """
+                Cuộc họp diễn ra ngày %s. Nếu người nói chỉ nêu ngày và tháng, chọn năm sao cho hạn nằm từ ngày họp trở đi.
+                """.formatted(heldOn)) + """
+
                 Nội dung cuộc họp:
                 """ + unifiedContent;
 
