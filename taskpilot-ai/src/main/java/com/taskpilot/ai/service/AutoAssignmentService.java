@@ -19,6 +19,7 @@ import com.taskpilot.contracts.assignment.dto.TaskAssignmentContextDto;
 import com.taskpilot.contracts.assignment.dto.TaskAssignmentMetrics;
 import com.taskpilot.contracts.assignment.port.out.TaskPerformanceReadPort;
 import com.taskpilot.ai.heuristic.HeuristicStrategyFactory;
+import com.taskpilot.ai.heuristic.HeuristicWeights;
 import com.taskpilot.ai.heuristic.NormalizedScores;
 import com.taskpilot.contracts.assignment.dto.ProjectMemberDto;
 import com.taskpilot.contracts.assignment.dto.UserProfileDto;
@@ -201,35 +202,15 @@ public class AutoAssignmentService {
             capturedTaskVersion = taskCtx.taskVersion();
             capturedAssignmentVersion = taskCtx.assignmentVersion();
         }
-        List<String> skills = requiredSkills == null ? List.of() : requiredSkills.stream()
-                .filter(Objects::nonNull).map(String::trim).filter(skill -> !skill.isEmpty())
-                .map(skill -> skill.toLowerCase(Locale.ROOT)).distinct().toList();
+        List<String> skills = normalizeSkills(requiredSkills);
         String mode = resolveHeuristicMode(projectId);
         ResolvedHeuristicContext resolvedContext = resolveHeuristicContext(projectId, requestingUserId, mode);
         HeuristicStrategy strategy = resolvedContext.strategy();
         validateNormalization(strategy, mode);
 
-        Set<Long> included = includeUserIds == null ? Set.of() : includeUserIds;
-        Set<Long> excluded = excludeUserIds == null ? Set.of() : excludeUserIds;
-        Set<Long> candidateIds = projectMemberPort.findProjectMembers(projectId).stream()
-                .map(ProjectMemberDto::userId)
-                .filter(id -> included.isEmpty() || included.contains(id))
-                .filter(id -> !excluded.contains(id))
-                .collect(Collectors.toSet());
-        Map<Long, TaskAssignmentMetrics> metrics = taskPerformanceReadPort.readProjectMetrics(projectId, candidateIds);
-
-        List<RankedCandidate> ranked = metrics.values().stream()
-                .flatMap(metric -> userPort.findById(metric.userId()).stream()
-                        .filter(user -> user.activeAccount() && !isUnavailable(user.status()))
-                        .map(user -> scoreCandidate(user, metric, skills, strategy)))
-                .sorted(Comparator.comparingDouble(RankedCandidate::score).reversed()
-                        .thenComparing(candidate -> candidate.user().id()))
-                .toList();
-        List<CandidateScore> candidates = new ArrayList<>(ranked.size());
+        List<RankedCandidate> ranked = rankMembers(projectId, skills, includeUserIds, excludeUserIds, strategy.weights());
         boolean hasRequirements = !skills.isEmpty();
-        for (int i = 0; i < ranked.size(); i++) {
-            candidates.add(toView(ranked.get(i), i + 1, hasRequirements));
-        }
+        List<CandidateScore> candidates = toViews(ranked, hasRequirements);
         String differentiation = ranked.isEmpty() ? null
                 : ranked.size() > 1 && Double.compare(ranked.get(0).score(), ranked.get(1).score()) == 0
                         ? "INSUFFICIENT_TO_DIFFERENTIATE" : "DIFFERENTIATED";
@@ -341,12 +322,55 @@ public class AutoAssignmentService {
                 ResolvedHeuristicContext.FallbackReason.NONE);
     }
 
+    /**
+     * Ranks the current members of a project under the given weights and has no side effect: no snapshot, no AI call,
+     * no audit row and no assignment. The caller decides who may see the result.
+     */
+    public List<CandidateScore> previewRanking(Long projectId, List<String> requiredSkills, HeuristicWeights weights) {
+        List<String> skills = normalizeSkills(requiredSkills);
+        return toViews(rankMembers(projectId, skills, null, null, weights), !skills.isEmpty());
+    }
+
+    private static List<String> normalizeSkills(List<String> requiredSkills) {
+        return requiredSkills == null ? List.of() : requiredSkills.stream()
+                .filter(Objects::nonNull).map(String::trim).filter(skill -> !skill.isEmpty())
+                .map(skill -> skill.toLowerCase(Locale.ROOT)).distinct().toList();
+    }
+
+    private List<RankedCandidate> rankMembers(Long projectId, List<String> skills, Set<Long> includeUserIds,
+            Set<Long> excludeUserIds, HeuristicWeights weights) {
+        Set<Long> included = includeUserIds == null ? Set.of() : includeUserIds;
+        Set<Long> excluded = excludeUserIds == null ? Set.of() : excludeUserIds;
+        Set<Long> candidateIds = projectMemberPort.findProjectMembers(projectId).stream()
+                .map(ProjectMemberDto::userId)
+                .filter(id -> included.isEmpty() || included.contains(id))
+                .filter(id -> !excluded.contains(id))
+                .collect(Collectors.toSet());
+        Map<Long, TaskAssignmentMetrics> metrics = taskPerformanceReadPort.readProjectMetrics(projectId, candidateIds);
+
+        return metrics.values().stream()
+                .flatMap(metric -> userPort.findById(metric.userId()).stream()
+                        .filter(user -> user.activeAccount() && !isUnavailable(user.status()))
+                        .map(user -> scoreCandidate(user, metric, skills, weights)))
+                .sorted(Comparator.comparingDouble(RankedCandidate::score).reversed()
+                        .thenComparing(candidate -> candidate.user().id()))
+                .toList();
+    }
+
+    private List<CandidateScore> toViews(List<RankedCandidate> ranked, boolean hasRequirements) {
+        List<CandidateScore> candidates = new ArrayList<>(ranked.size());
+        for (int i = 0; i < ranked.size(); i++) {
+            candidates.add(toView(ranked.get(i), i + 1, hasRequirements));
+        }
+        return candidates;
+    }
+
     private RankedCandidate scoreCandidate(UserProfileDto user, TaskAssignmentMetrics metrics,
-            List<String> requiredSkills, HeuristicStrategy strategy) {
+            List<String> requiredSkills, HeuristicWeights weights) {
         double fit = requiredSkills.isEmpty() ? 0.5
                 : calculateFitScore(userSkillPort.findByUserIdWithSkill(user.id()), requiredSkills);
         double score = candidateScorer.score(fit, metrics.workload().activeTaskCount(),
-                metrics.performance().score(), strategy.weights());
+                metrics.performance().score(), weights);
         return new RankedCandidate(user, metrics, fit, score);
     }
 

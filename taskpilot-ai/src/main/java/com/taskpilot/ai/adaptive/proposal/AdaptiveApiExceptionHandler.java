@@ -1,6 +1,7 @@
 package com.taskpilot.ai.adaptive.proposal;
 
 import com.taskpilot.ai.controller.AdaptiveAdminController;
+import com.taskpilot.ai.controller.AdaptiveScopeAdminController;
 import com.taskpilot.infrastructure.dto.ApiResponse;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
@@ -17,7 +18,7 @@ import java.util.Map;
  * while returning structured {@code data.errorCode} and {@code data.params} for P9 errors.
  */
 @Order(Ordered.HIGHEST_PRECEDENCE)
-@RestControllerAdvice(assignableTypes = AdaptiveAdminController.class)
+@RestControllerAdvice(assignableTypes = {AdaptiveAdminController.class, AdaptiveScopeAdminController.class})
 public class AdaptiveApiExceptionHandler {
 
     @ExceptionHandler(AdaptiveApiException.class)
