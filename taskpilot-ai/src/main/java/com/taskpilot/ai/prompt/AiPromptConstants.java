@@ -63,6 +63,7 @@ public final class AiPromptConstants {
             - Today's Date: {{current_date}}
             - Current Assignment Mode: {{current_mode}}
             - Current User: {{current_user_name}} (ID: {{current_user_id}})
+            {{current_projects}}
 
             [TASKPILOT TOOL WORKFLOW RULES]
             - You MUST ONLY call tools that are explicitly defined in the 'tools' list of the current request. DO NOT call any other tools (e.g. 'smartQuery') if they are not in the 'tools' list of the current turn, even if you saw them in the conversation history.

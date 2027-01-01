@@ -274,7 +274,7 @@ public class SessionPostProcessor {
                         estimatedTokens, (int) durationMs);
 
                 String cleanResponse = sessionChatMemoryService.sanitizeAssistantMessage(responseText);
-                sessionChatMemoryService.appendAssistantMessage(sessionId, cleanResponse, systemPrompt);
+                sessionChatMemoryService.appendAssistantMessage(sessionId, cleanResponse, systemPrompt, toolOutput);
 
                 chatStreamStatusService.updatePhase(sessionId, clientMessageId,
                         Phase.FINALIZED, modelName, assistantMsg.getId(), diagnosticErrorMessage);

@@ -1,5 +1,6 @@
 package com.taskpilot.ai.service;
 
+import com.taskpilot.ai.context.EarlierRecords;
 import com.taskpilot.ai.entity.ChatMessageEntity;
 import com.taskpilot.ai.entity.ChatMessageEntity.SenderType;
 import com.taskpilot.ai.repository.ChatMessageRepository;
@@ -64,6 +65,11 @@ public class SessionChatMemoryService {
     }
 
     public void appendAssistantMessage(Long sessionId, String responseText, String systemPrompt) {
+        appendAssistantMessage(sessionId, responseText, systemPrompt, null);
+    }
+
+    /** @param toolCalls the logged tool calls behind this answer. Their ids are kept for follow-up questions, see {@link EarlierRecords} */
+    public void appendAssistantMessage(Long sessionId, String responseText, String systemPrompt, Object toolCalls) {
         MessageWindowChatMemory memory = memoryForSession(sessionId);
         if (memory.messages().isEmpty()) {
             memory.add(SystemMessage.from(systemPrompt));
@@ -72,7 +78,7 @@ public class SessionChatMemoryService {
         if (sanitized.isBlank() && responseText != null) {
             sanitized = responseText;
         }
-        memory.add(AiMessage.from(sanitized));
+        memory.add(AiMessage.from(sanitized + EarlierRecords.mark(toolCalls)));
     }
 
     public void appendBenchmarkToolExecution(Long sessionId, AiMessage aiMessage, List<ToolExecutionResultMessage> toolResults, String mockResponse, String systemPrompt) {
