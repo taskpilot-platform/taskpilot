@@ -1,5 +1,7 @@
 package com.taskpilot.ai.adaptive.persistence;
 
+import java.util.List;
+import com.taskpilot.ai.adaptive.scope.ScopeProposal;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -40,5 +42,12 @@ public interface AdaptiveBatchProposalRepository extends JpaRepository<AdaptiveB
 
     boolean existsByScopeIdAndValidationManifestSha256AndProposalIdNot(
             String scopeId, String validationManifestSha256, String proposalId);
-}
 
+    @Query("""
+            SELECT new com.taskpilot.ai.adaptive.scope.ScopeProposal(p.projectId, p.managerId, p.proposalId, p.status)
+            FROM AdaptiveBatchProposalEntity p
+            WHERE p.heuristicMode = :mode
+            ORDER BY p.createdAt DESC, p.proposalId DESC
+            """)
+    List<ScopeProposal> findStatesNewestFirst(@Param("mode") String mode);
+}

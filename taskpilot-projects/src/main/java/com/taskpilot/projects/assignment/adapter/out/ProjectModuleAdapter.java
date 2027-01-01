@@ -15,6 +15,7 @@ import org.springframework.stereotype.Component;
 
 import com.taskpilot.contracts.assignment.dto.ProjectHeuristicConfigDto;
 import com.taskpilot.contracts.assignment.dto.ProjectDueDto;
+import com.taskpilot.contracts.assignment.dto.ProjectManagerDto;
 import com.taskpilot.contracts.assignment.dto.ProjectMemberDto;
 import com.taskpilot.contracts.assignment.dto.UserProfileDto;
 import com.taskpilot.contracts.assignment.port.out.ProjectMemberPort;
@@ -75,6 +76,11 @@ public class ProjectModuleAdapter implements ProjectMemberPort, ProjectPort {
                                                 project.getEndDate(),
                                                 project.getStatus() != null ? project.getStatus().name() : null))
                                 .toList();
+        }
+
+        @Override
+        public List<ProjectManagerDto> findManagersOfUnarchivedProjects() {
+                return projectMemberRepository.findMembersByRoleOutsideStatus(MemberRole.MANAGER, ProjectStatus.ARCHIVED);
         }
 
         @Override

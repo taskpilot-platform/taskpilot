@@ -304,6 +304,29 @@ class P9AdaptiveUatPostgresIntegrationTest {
         uatClock.advance(Duration.ofMinutes(10));
         Instant evalAsOf = uatClock.instant();
 
+        // ---- 5b. The admin directory finds the scope by name and suggests the split the trainer would use ----
+        long archivedProject = createProject(pm2.jwt(), "UAT Archived Project");
+        assertThat(send("POST", "/api/v1/projects/" + archivedProject + "/archive", null, pm2.jwt(), Map.of()).statusCode())
+                .isEqualTo(200);
+        JsonNode pm1Row = scopeRow(admin, "uat%20pm%20improvement", proj1, pm1.id());
+        assertThat(pm1Row.path("sampleCount").asInt()).isEqualTo(25);
+        assertThat(pm1Row.path("status").asText()).isEqualTo("IN_REVIEW");
+        assertThat(pm1Row.path("proposalId").asText()).isEqualTo(proposal1Id);
+        JsonNode neverDecided = scopeRow(admin, "", proj2, pm2Reviewer.id());
+        assertThat(neverDecided.path("sampleCount").asInt()).isZero();
+        assertThat(neverDecided.path("status").asText()).isEqualTo("INSUFFICIENT");
+        assertThat(neverDecided.path("lastDecisionAt").isNull()).isTrue();
+        assertThat(get(admin, "/scopes?projectId=" + archivedProject).path("totalElements").asInt()).isZero();
+        JsonNode split = get(admin, "/scopes/" + proj1 + "/" + pm1.id()).path("split");
+        assertThat(split.path("trainCount").asInt()).isEqualTo(20);
+        assertThat(split.path("holdoutCount").asInt()).isEqualTo(5);
+        assertThat(Instant.parse(split.path("cutoffAt").asText())).isAfterOrEqualTo(cutoffAt).isBefore(evalAsOf);
+        for (String path : List.of("/scopes", "/scopes/projects", "/scopes/" + proj1 + "/" + pm1.id(),
+                "/proposals/" + proposal1Id + "/preview")) {
+            assertThat(send("GET", "/api/v1/admin/ai/adaptive" + path, null, pm1.jwt(), Map.of()).statusCode())
+                    .as(path).isEqualTo(403);
+        }
+
         // ---- 6. Evaluate Scope 1 -> REVIEWABLE with real holdout Top-1/MRR improvement ----
         HttpResponse<String> eval1 = send("POST", "/api/v1/admin/ai/adaptive/proposals/" + proposal1Id + "/evaluate",
                 Map.of("evaluationAsOf", evalAsOf.toString(), "expectedVersion", p1Data.path("version").asLong(),
@@ -380,6 +403,19 @@ class P9AdaptiveUatPostgresIntegrationTest {
         // Auto-assign must NEVER auto-assign without explicit confirmation
         assertThat(taskRepository.findById(compareTaskId).orElseThrow().getAssigneeId()).isNull();
 
+        // ---- 9b. The preview shows the flip before anybody approves it, and leaves no trace ----
+        assertThat(get(admin, "/proposals/" + proposal1Id + "/preview").path("task").isNull())
+                .as("no open task names its required skills yet").isTrue();
+        jdbc.update("INSERT INTO task_required_skills (task_id, skill_id) SELECT ?, id FROM skills WHERE name = 'Java'",
+                compareTaskId);
+        String traces = "SELECT (SELECT count(*) FROM recommendation_snapshots) + (SELECT count(*) FROM ai_logs)";
+        Long tracesBefore = jdbc.queryForObject(traces, Long.class);
+        JsonNode preview = get(admin, "/proposals/" + proposal1Id + "/preview");
+        assertThat(preview.path("task").path("taskId").asLong()).isEqualTo(compareTaskId);
+        assertThat(userIds(preview.path("baseline"), "userId")).isEqualTo(userIds(beforeActData.path("candidates"), "candidateId"));
+        assertThat(preview.path("learned").get(0).path("userId").asLong()).isEqualTo(candFit.id());
+        assertThat(jdbc.queryForObject(traces, Long.class)).isEqualTo(tracesBefore);
+
         // ---- 10. Explicit Approve (does NOT auto-activate) -> Explicit Activate ----
         HttpResponse<String> approve1 = send("POST", "/api/v1/admin/ai/adaptive/proposals/" + proposal1Id + "/approve",
                 Map.of("expectedVersion", eval1Data.path("version").asLong(),
@@ -421,6 +457,9 @@ class P9AdaptiveUatPostgresIntegrationTest {
         // Confirm button still required: task remains unassigned!
         assertThat(taskRepository.findById(compareTaskId).orElseThrow().getAssigneeId()).isNull();
 
+        assertThat(userIds(afterActData.path("candidates"), "candidateId")).isEqualTo(userIds(preview.path("learned"), "userId"));
+        assertThat(scopeRow(admin, "", proj1, pm1.id()).path("status").asText()).isEqualTo("ACTIVE");
+
         // Other PM in same project stays BASELINE!
         HttpResponse<String> otherPmRec = send("POST", "/api/v1/ai/auto-assign",
                 Map.of("projectId", proj1, "taskId", compareTaskId, "requiredSkills", List.of("Java"), "taskDifficulty", 5),
@@ -438,6 +477,7 @@ class P9AdaptiveUatPostgresIntegrationTest {
                 admin.jwt(), Map.of());
         assertThat(rollbackResp.statusCode()).as(rollbackResp.body()).isEqualTo(200);
         long postRollbackRev = MAPPER.readTree(rollbackResp.body()).path("data").path("scope").path("scopeRevision").asLong();
+        assertThat(scopeRow(admin, "", proj1, pm1.id()).path("status").asText()).isEqualTo("READY");
 
         HttpResponse<String> afterRollbackRec = send("POST", "/api/v1/ai/auto-assign",
                 Map.of("projectId", proj1, "taskId", compareTaskId, "requiredSkills", List.of("Java"), "taskDifficulty", 5),
@@ -628,6 +668,27 @@ class P9AdaptiveUatPostgresIntegrationTest {
                 .storageKey("projects/" + projectId + "/files/" + UUID.randomUUID() + ".pdf")
                 .storageBucket("documents")
                 .build());
+    }
+
+    private static JsonNode get(UserFixture admin, String path) throws Exception {
+        HttpResponse<String> response = send("GET", "/api/v1/admin/ai/adaptive" + path, null, admin.jwt(), Map.of());
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        return MAPPER.readTree(response.body()).path("data");
+    }
+
+    private static JsonNode scopeRow(UserFixture admin, String search, long projectId, long managerId) throws Exception {
+        for (JsonNode row : get(admin, "/scopes?size=50&projectId=" + projectId + "&q=" + search).path("items")) {
+            if (row.path("managerId").asLong() == managerId) {
+                return row;
+            }
+        }
+        throw new AssertionError("No scope row for manager " + managerId + " in project " + projectId);
+    }
+
+    private static List<Long> userIds(JsonNode rows, String field) {
+        List<Long> ids = new ArrayList<>();
+        rows.forEach(row -> ids.add(row.path(field).asLong()));
+        return ids;
     }
 
     private static HttpResponse<String> send(String method, String path, Object body, String jwt, Map<String, String> headers)

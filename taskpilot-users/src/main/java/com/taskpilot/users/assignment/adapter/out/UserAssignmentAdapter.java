@@ -1,5 +1,7 @@
 package com.taskpilot.users.assignment.adapter.out;
 
+import com.taskpilot.users.common.entity.UserEntity;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -27,13 +29,22 @@ public class UserAssignmentAdapter implements UserPort, UserSkillPort, SystemSet
 
     @Override
     public Optional<UserProfileDto> findById(Long userId) {
-        return userRepository.findById(userId).map(user -> new UserProfileDto(
+        return userRepository.findById(userId).map(UserAssignmentAdapter::toProfile);
+    }
+
+    @Override
+    public List<UserProfileDto> findAllByIds(Collection<Long> userIds) {
+        return userRepository.findAllById(userIds).stream().map(UserAssignmentAdapter::toProfile).toList();
+    }
+
+    private static UserProfileDto toProfile(UserEntity user) {
+        return new UserProfileDto(
                 user.getId(),
                 user.getFullName(),
                 user.getEmail(),
                 user.getStatus().name(),
                 user.getCurrentWorkload() != null ? user.getCurrentWorkload() : 0,
-                user.isActiveAccount() && Boolean.TRUE.equals(user.getEmailVerified())));
+                user.isActiveAccount() && Boolean.TRUE.equals(user.getEmailVerified()));
     }
 
     @Override

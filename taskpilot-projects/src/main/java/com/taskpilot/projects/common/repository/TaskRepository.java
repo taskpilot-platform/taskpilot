@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Optional;
 
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Meta;
@@ -170,4 +171,14 @@ public interface TaskRepository extends JpaRepository<TaskEntity, Long>, TaskSea
                 TaskStatus.DONE,
                 com.taskpilot.contracts.task.EvidenceStatus.LEGACY_UNVERIFIED);
     }
+
+    @Meta(comment = "TaskRepository.findUnassignedOpenWithRequiredSkills")
+    @Query("SELECT t FROM TaskEntity t WHERE t.projectId = :projectId AND t.assigneeId IS NULL "
+            + "AND t.status <> :doneStatus AND t.deletedAt IS NULL "
+            + "AND EXISTS (SELECT r.skillId FROM TaskRequiredSkillEntity r WHERE r.taskId = t.id) "
+            + "ORDER BY t.createdAt DESC, t.id DESC")
+    List<TaskEntity> findUnassignedOpenWithRequiredSkills(
+            @Param("projectId") Long projectId,
+            @Param("doneStatus") TaskStatus doneStatus,
+            Pageable pageable);
 }

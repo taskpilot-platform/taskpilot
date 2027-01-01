@@ -41,6 +41,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.List;
 import java.util.Optional;
 
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -92,10 +93,10 @@ class AutoAssignmentServiceTest {
                 100L // 100ms timeout for test determinism
         );
 
-        when(projectMemberPort.isProjectManager(PROJECT_ID, REQUESTING_USER_ID)).thenReturn(true);
-        when(projectPort.findById(PROJECT_ID))
+        lenient().when(projectMemberPort.isProjectManager(PROJECT_ID, REQUESTING_USER_ID)).thenReturn(true);
+        lenient().when(projectPort.findById(PROJECT_ID))
                 .thenReturn(Optional.of(new ProjectHeuristicConfigDto(PROJECT_ID, "BALANCED")));
-        when(heuristicStrategyFactory.resolve("BALANCED")).thenReturn(strategy());
+        lenient().when(heuristicStrategyFactory.resolve("BALANCED")).thenReturn(strategy());
 
         ProjectMemberDto member = new ProjectMemberDto(USER_ID, "MEMBER", 0.9);
         when(projectMemberPort.findProjectMembers(PROJECT_ID)).thenReturn(List.of(member));
@@ -135,6 +136,19 @@ class AutoAssignmentServiceTest {
         assertEquals(expectedExplanation, response.aiExplanation());
 
         verify(aiAuditPort).save(any(AiLogEntity.class));
+    }
+
+    @Test
+    @DisplayName("Preview: ranks members under the given weights without an AI call, a log row or a manager check")
+    void previewRanking_UsesTheGivenWeightsAndHasNoSideEffect() {
+        List<CandidateScore> ranked = autoAssignmentService.previewRanking(
+                PROJECT_ID, List.of(" JAVA "), new HeuristicWeights(0.572, 0.308, 0.12));
+
+        assertEquals(1, ranked.size());
+        assertEquals(1, ranked.getFirst().getRank());
+        assertEquals(1.0, ranked.getFirst().getPresentationFitValue(), 1e-12);
+        assertEquals(0.572 - 0.308 / 6 + 0.12 * (3.5 / 6), ranked.getFirst().getTotalScore(), 1e-12);
+        verifyNoInteractions(explanationModel, aiAuditPort);
     }
 
     @Test

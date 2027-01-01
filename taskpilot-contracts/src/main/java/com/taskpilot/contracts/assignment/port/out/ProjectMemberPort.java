@@ -4,6 +4,7 @@ import java.util.List;
 import java.time.LocalDate;
 
 import com.taskpilot.contracts.assignment.dto.ProjectDueDto;
+import com.taskpilot.contracts.assignment.dto.ProjectManagerDto;
 import com.taskpilot.contracts.assignment.dto.ProjectMemberDto;
 
 public interface ProjectMemberPort {
@@ -26,4 +27,9 @@ public interface ProjectMemberPort {
 
     /** Serialize storage metadata writes against project deletion; caller must own a transaction. */
     void lockProjectForStorageWrite(Long projectId);
+
+    /** Every manager of every project that is not archived. */
+    default List<ProjectManagerDto> findManagersOfUnarchivedProjects() {
+        return List.of();
+    }
 }

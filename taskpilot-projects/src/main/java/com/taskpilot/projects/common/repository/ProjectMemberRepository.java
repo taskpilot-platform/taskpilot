@@ -90,4 +90,12 @@ public interface ProjectMemberRepository extends JpaRepository<ProjectMemberEnti
         @Modifying
         @Query("DELETE FROM ProjectMemberEntity pm WHERE pm.projectId = :projectId")
         void deleteByProjectId(@Param("projectId") Long projectId);
+
+        @Meta(comment = "ProjectMemberRepository.findMembersByRoleOutsideStatus")
+        @Query("SELECT new com.taskpilot.contracts.assignment.dto.ProjectManagerDto(p.id, p.name, pm.userId) "
+                        + "FROM ProjectMemberEntity pm JOIN pm.project p "
+                        + "WHERE pm.role = :role AND (p.status IS NULL OR p.status <> :excludedStatus)")
+        List<com.taskpilot.contracts.assignment.dto.ProjectManagerDto> findMembersByRoleOutsideStatus(
+                        @Param("role") MemberRole role,
+                        @Param("excludedStatus") com.taskpilot.projects.common.enums.ProjectStatus excludedStatus);
 }

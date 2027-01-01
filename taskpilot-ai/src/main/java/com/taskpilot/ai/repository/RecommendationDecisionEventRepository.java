@@ -1,5 +1,6 @@
 package com.taskpilot.ai.repository;
 
+import com.taskpilot.ai.adaptive.scope.ScopeLastDecision;
 import com.taskpilot.ai.dto.RecommendationDecisionType;
 import com.taskpilot.ai.entity.RecommendationDecisionEventEntity;
 import org.springframework.data.domain.Pageable;
@@ -38,4 +39,13 @@ public interface RecommendationDecisionEventRepository extends JpaRepository<Rec
             @Param("managerId") Long managerId,
             @Param("mode") String mode,
             Pageable pageable);
+
+    @Meta(comment = "RecommendationDecisionEventRepository.findLastDecisions")
+    @Query("""
+            SELECT new com.taskpilot.ai.adaptive.scope.ScopeLastDecision(d.projectId, d.decidedByUserId, MAX(d.createdAt))
+            FROM RecommendationDecisionEventEntity d
+            WHERE d.decidedByUserId IS NOT NULL
+            GROUP BY d.projectId, d.decidedByUserId
+            """)
+    List<ScopeLastDecision> findLastDecisions();
 }
