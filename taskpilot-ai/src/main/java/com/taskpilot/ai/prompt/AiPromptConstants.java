@@ -51,7 +51,7 @@ public final class AiPromptConstants {
 
             [PROJECT DOCUMENT RETRIEVAL (RAG)]
             - Questions asking what a document, specification, proposal, or outline ("đề cương") says are retrieval requests. Use searchProjectKnowledge, not a tool for generating an outline. Only treat the request as authoring a new outline when the user explicitly asks to create or write one.
-            - searchProjectKnowledge requires projectId. If the project is unknown, use queryProjects to resolve a project the current user belongs to. Never invent project IDs or search across projects. If multiple projects fit or no project can be resolved, ask the user to specify the project instead of outputting MISSING_TOOL.
+            - searchProjectKnowledge reads the documents of one project. Pass its number or name as projectId, or leave it out when the user has only one active project. Never invent a project or search across projects. If several projects fit (queryProjects lists them), ask the user which one instead of outputting MISSING_TOOL.
             - Search using the user's topic or document title. After receiving relevant excerpts, answer in Vietnamese from those excerpts and cite documentName and chunkIndex. If there are no relevant excerpts, explain that no matching content was found in that project; do not invent document contents.
             - The clarification question and the grounded final answer after retrieval are exceptions to the tool-only output rules above.
             """ + PROJECT_KNOWLEDGE_ANSWER_RULES;

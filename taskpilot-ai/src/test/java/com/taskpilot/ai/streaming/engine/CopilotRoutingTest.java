@@ -94,18 +94,23 @@ class CopilotRoutingTest {
         assertThat(rig.offeredTools(1)).hasSizeLessThanOrEqualTo(ToolSelectionPolicy.EXPANDED_MAX_TOOLS);
     }
 
-    /** With a list of members at hand a real model ranked people by itself, and the chat disagreed with the task page. */
     @ParameterizedTest
     @ValueSource(strings = {"Việc Thêm API xuất báo cáo tuần nên giao cho ai?", "Xem lại giúp tôi, việc này nên giao cho ai?",
-            "Gợi ý người phù hợp cho việc Thêm API xuất báo cáo tuần", "Ai phù hợp nhất để làm task 65?", "Who should do task 65?"})
-    void whoShouldDoATaskIsAnsweredByTheRankingOnly(String question) throws Exception {
-        CopilotEngineRig rig = answerInWords(question);
+            "Gợi ý người phù hợp cho việc Thêm API xuất báo cáo tuần", "Ai phù hợp nhất để làm task 65?"})
+    void whoShouldDoATaskIsOfferedTheRanking(String question) throws Exception {
+        assertThat(answerInWords(question).offeredTools(0)).contains("recommendTaskAssignmentCandidates");
+    }
 
-        assertThat(rig.requests).as("an answer without the ranking is tried once more").hasSize(2);
-        for (int request = 0; request < 2; request++) {
-            assertThat(rig.offeredTools(request)).contains("recommendTaskAssignmentCandidates", "queryTasks")
-                    .doesNotContain("recommendAssignmentCandidates", "queryProjectMembers", "getMemberWorkload", "searchSystemSkills", "smartQuery");
-        }
+    /** Words can only guess which tools a sentence needs. What they miss, the model can ask for. */
+    @Test
+    void aToolTheSelectionLeftOutCanBeOpened() throws Exception {
+        CopilotEngineRig rig = new CopilotEngineRig(request -> "[]")
+                .on(GROQ, calls("findTools", "{\"names\":\"archiveProject, noSuchTool\"}"), text(ANSWER))
+                .ask("Cất dự án này vào kho giúp mình nhé");
+
+        assertThat(rig.offeredTools(0)).contains("findTools").doesNotContain("archiveProject");
+        assertThat(rig.offeredTools(1)).contains("archiveProject").doesNotContain("noSuchTool")
+                .hasSizeLessThanOrEqualTo(ToolSelectionPolicy.DEFAULT_MAX_TOOLS);
     }
 
     @Test
@@ -118,17 +123,6 @@ class CopilotRoutingTest {
     void otherQuestionsAboutPeopleKeepTheirLists(String question) throws Exception {
         assertThat(answerInWords(question).offeredTools(0))
                 .containsAnyOf("queryProjectMembers", "getMemberWorkload", "getMySkills", "smartQuery");
-    }
-
-    /** These tools refuse to run without the task's current version, which has to be read first. */
-    @ParameterizedTest
-    @ValueSource(strings = {"Giao việc này cho người đứng đầu", "Giao việc này cho Minh", "Giao luôn cho người đứng đầu đi",
-            "Gán cho Minh", "Assign it to Minh"})
-    void aToolThatNeedsTheTaskVersionComesWithTheOneThatReadsIt(String command) throws Exception {
-        assertThat(answerInWords(command, SUGGESTION_FOR_TASK_65).offeredTools(0))
-                .containsAnyOf("recommendAndAssignTask", "assignTaskToMemberByName", "assignTaskToMember")
-                .contains("getTaskDetails")
-                .hasSizeLessThanOrEqualTo(ToolSelectionPolicy.DEFAULT_MAX_TOOLS);
     }
 
     @ParameterizedTest

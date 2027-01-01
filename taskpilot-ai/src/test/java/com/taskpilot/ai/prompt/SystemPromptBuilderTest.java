@@ -89,8 +89,8 @@ class SystemPromptBuilderTest {
 
         assertTrue(prompt.contains("only active project, meant unless another one is named: projectId=2027 'Demo TaskPilot' (MANAGER)"));
         assertFalse(prompt.contains("Old one"));
-        assertTrue(prompt.contains("NEVER ASK FOR AN ID"));
-        assertTrue(prompt.contains("Never rank people yourself"));
+        assertTrue(prompt.contains("NAMES ARE ENOUGH"));
+        assertTrue(prompt.contains("COMPUTED ANSWERS"));
         assertTrue(prompt.contains("call the tool again, even if an earlier answer already shows it"));
     }
 
@@ -98,7 +98,7 @@ class SystemPromptBuilderTest {
     void manyProjectsAreLookedUpInstead() {
         ProjectOverviewDto[] six = LongStream.rangeClosed(1, 6).mapToObj(id -> project(id, "P" + id, "ACTIVE")).toArray(ProjectOverviewDto[]::new);
 
-        assertFalse(assistPromptWith(six).contains("active project"));
+        assertFalse(assistPromptWith(six).contains("projectId=1 "));
     }
 
     @Test

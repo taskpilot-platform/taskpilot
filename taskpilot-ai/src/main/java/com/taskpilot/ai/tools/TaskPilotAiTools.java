@@ -198,12 +198,12 @@ public class TaskPilotAiTools {
         return projectAiTools.getProjectStatus(projectId);
     }
 
-    @Tool("Get the workload snapshot of all members in a project by project ID.")
+    @Tool("Get the workload snapshot of all members in a project. Does not tell who suits a task.")
     public List<MemberWorkloadDto> getMemberWorkload(@P("The ID of the project") String projectId) {
         return ahpAssignmentAiTools.getMemberWorkload(projectId);
     }
 
-    @Tool("Search and list members in a specific project. All filters except projectId are optional. Supports sorting.")
+    @Tool("Search and list members in a specific project, unranked. Does not tell who suits a task. All filters except projectId are optional. Supports sorting.")
     public Object queryProjectMembers(
             @P("The ID of the project") String projectId,
             @P(value = "Optional. Role to filter by (e.g. MANAGER, MEMBER). Can be null/empty.", required = false) String role,
@@ -302,7 +302,7 @@ public class TaskPilotAiTools {
         return notificationAiTools.markAllNotificationsRead();
     }
 
-    @Tool("Assign a task to a project member by task ID and member ID. Requires expectedTaskVersion and confirmation.")
+    @Tool("Assign a task to a project member. Requires confirmation.")
     public Object assignTaskToMember(
             @P("The ID of the task") String taskId,
             @P("The ID of the member") String memberId,
@@ -311,7 +311,7 @@ public class TaskPilotAiTools {
         return ahpAssignmentAiTools.assignTaskToMember(taskId, memberId, reason, expectedTaskVersion);
     }
 
-    @Tool("Assign a task to a project member by task ID and member name. Resolves project and member. Requires expectedTaskVersion and confirmation.")
+    @Tool("Assign a task to a project member by task ID and member name. Resolves project and member. Requires confirmation.")
     public Object assignTaskToMemberByName(
             @P("The ID of the task") String taskId,
             @P("Full or partial member name, e.g. Julia Design") String memberName,
@@ -320,7 +320,7 @@ public class TaskPilotAiTools {
         return ahpAssignmentAiTools.assignTaskToMemberByName(taskId, memberName, reason, expectedTaskVersion);
     }
 
-    @Tool("Recommend the top candidate and assign the task to them in a single write operation. Requires expectedTaskVersion and confirmation.")
+    @Tool("Recommend the top candidate and assign the task to them in a single write operation. Requires confirmation.")
     public Object recommendAndAssignTask(
             @P("The ID of the task to assign") String taskId,
             @P(value = "Optional project ID. If omitted, it is read from task details", required = false) String projectId,
@@ -331,7 +331,7 @@ public class TaskPilotAiTools {
         return ahpAssignmentAiTools.recommendAndAssignTask(taskId, projectId, skills, difficulty, reason, expectedTaskVersion);
     }
 
-    @Tool("Update required skills for a task (comma-separated skill names). Requires expectedTaskVersion and confirmation.")
+    @Tool("Update required skills for a task (comma-separated skill names). Requires confirmation.")
     public Object updateTaskRequiredSkills(
             @P("The ID of the task") Long taskId,
             @P("Comma-separated active skill names from the system skill directory") String skills,
@@ -342,6 +342,12 @@ public class TaskPilotAiTools {
     @Tool("Executes nothing: a pending action only runs when the user presses its confirmation button. Never call this for an action you have just proposed.")
     public Object confirmPendingAction(@P("Pending action ID returned by a confirmationRequired tool result") String actionId) {
         return systemAiTools.confirmPendingAction(actionId);
+    }
+
+    /** Answered by the registry, which knows all tools. Only a few of them fit into one request. */
+    @Tool("Opens more tools of this app, when none of the offered ones can do what the user asks. Without names it lists all tools. With names those tools are offered in your next step.")
+    public Object findTools(@P(value = "Optional. Exact tool names, separated by commas", required = false) String names) {
+        return "Not available here.";
     }
 
     public Object confirmLatestPendingAction() {
@@ -361,7 +367,7 @@ public class TaskPilotAiTools {
         return ahpAssignmentAiTools.recommendAssignmentCandidates(projectId, skills, difficulty);
     }
 
-    @Tool("Recommend and compare candidates specifically for a task ID, reading its metrics automatically. Supports filters. Read-only.")
+    @Tool("Who should do a task: ranks the project's members for it, exactly as the task page does. The only source for this answer. Supports filters. Read-only.")
     public AutoAssignmentResponse recommendTaskAssignmentCandidates(
             @P("The ID of the task") String taskId,
             @P(value = "Optional comma-separated required skill names or IDs. Use this when the task is missing skills and the user provided them in a form.", required = false) String skills,
@@ -457,7 +463,7 @@ public class TaskPilotAiTools {
         return commentAiTools.deleteTaskComment(taskId, commentId);
     }
 
-    @Tool("Update the status of a task (TODO, IN_PROGRESS). Requires expectedTaskVersion and confirmation.")
+    @Tool("Update the status of a task (TODO, IN_PROGRESS). Requires confirmation.")
     public Object updateTaskStatus(
             @P("The ID of the task") Long taskId,
             @P("The new status (TODO, IN_PROGRESS)") String status,
@@ -465,7 +471,7 @@ public class TaskPilotAiTools {
         return taskAiTools.updateTaskStatus(taskId, status, expectedTaskVersion);
     }
 
-    @Tool("Update multiple fields of a task. Omit unchanged parameters. Requires expectedTaskVersion and confirmation.")
+    @Tool("Update multiple fields of a task. Omit unchanged parameters. Requires confirmation.")
     public Object updateTask(
             @P("The ID of the task") Long taskId,
             @P(value = "Optional title", required = false) String title,
@@ -484,7 +490,7 @@ public class TaskPilotAiTools {
                 difficultyLevel, requiredSkillIds, assigneeId, startDate, dueDate, expectedTaskVersion);
     }
 
-    @Tool("Partially update a task. Send patchData map containing changed fields (title, description, status, priority, position, labelIds, difficultyLevel, requiredSkillIds, assigneeId, startDate, dueDate, sprintId). Use null for nullable fields to clear them. Requires expectedTaskVersion and confirmation.")
+    @Tool("Partially update a task. Send patchData map containing changed fields (title, description, status, priority, position, labelIds, difficultyLevel, requiredSkillIds, assigneeId, startDate, dueDate, sprintId). Use null for nullable fields to clear them. Requires confirmation.")
     public Object patchTask(
             @P("The ID of the task") Long taskId,
             @P("Map containing only changed fields; explicit null clears nullable fields") Object patchData,
@@ -493,14 +499,14 @@ public class TaskPilotAiTools {
         return taskAiTools.patchTask(taskId, patchData, expectedTaskVersion, reason);
     }
 
-    @Tool("Delete a task by task ID. Requires expectedTaskVersion and confirmation.")
+    @Tool("Delete a task by task ID. Requires confirmation.")
     public Object deleteTask(
             @P("The ID of the task to delete") Long taskId,
             @P("The task version observed by caller (required)") Long expectedTaskVersion) {
         return taskAiTools.deleteTask(taskId, expectedTaskVersion);
     }
 
-    @Tool("Move a task on the kanban board by updating status and position. Requires expectedTaskVersion and confirmation.")
+    @Tool("Move a task on the kanban board by updating status and position. Requires confirmation.")
     public Object moveTaskKanban(
             @P("The ID of the task") String taskId,
             @P("Target status (TODO, IN_PROGRESS)") String status,
@@ -509,7 +515,7 @@ public class TaskPilotAiTools {
         return taskAiTools.moveTaskKanban(taskId, status, position, expectedTaskVersion);
     }
 
-    @Tool("Submit an IN_PROGRESS task for review with summary and optional evidence project file IDs. Requires expectedTaskVersion and confirmation.")
+    @Tool("Submit an IN_PROGRESS task for review with summary and optional evidence project file IDs. Requires confirmation.")
     public Object submitTaskWork(
             @P("The ID of the task") Long taskId,
             @P("The task version observed by caller (required)") Long expectedTaskVersion,
@@ -518,7 +524,7 @@ public class TaskPilotAiTools {
         return taskAiTools.submitTaskWork(taskId, expectedTaskVersion, summary, evidenceProjectFileIds);
     }
 
-    @Tool("Withdraw a pending submission on a REVIEW task before it is reviewed. Requires submissionId, expectedTaskVersion, and confirmation.")
+    @Tool("Withdraw a pending submission on a REVIEW task before it is reviewed. Requires submissionId and confirmation.")
     public Object withdrawTaskSubmission(
             @P("The ID of the task") Long taskId,
             @P("The ID of the current pending submission") Long submissionId,
@@ -527,7 +533,7 @@ public class TaskPilotAiTools {
         return taskAiTools.withdrawTaskSubmission(taskId, submissionId, expectedTaskVersion, reason);
     }
 
-    @Tool("Review a submitted task (ACCEPT with quality-v1 rating 1-5, RETURN for revision, or SELF_ATTEST when sole active manager). Requires submissionId, expectedTaskVersion, and confirmation.")
+    @Tool("Review a submitted task (ACCEPT with quality-v1 rating 1-5, RETURN for revision, or SELF_ATTEST when sole active manager). Requires submissionId and confirmation.")
     public Object reviewTaskSubmission(
             @P("The ID of the task") Long taskId,
             @P("The ID of the current pending submission") Long submissionId,
@@ -540,7 +546,7 @@ public class TaskPilotAiTools {
                 qualityRating, feedback, evidenceSummary);
     }
 
-    @Tool("Reopen a DONE task back to IN_PROGRESS with an audited reason. Requires expectedTaskVersion and confirmation.")
+    @Tool("Reopen a DONE task back to IN_PROGRESS with an audited reason. Requires confirmation.")
     public Object reopenTask(
             @P("The ID of the task") Long taskId,
             @P("The task version observed by caller (required)") Long expectedTaskVersion,
@@ -759,7 +765,7 @@ public class TaskPilotAiTools {
         return sprintAiTools.completeSprint(projectId, sprintId, expectedSprintVersion, carryoverDestination, targetSprintId);
     }
 
-    @Tool("Move or assign a task to a sprint (or set sprintId=null to move to backlog). Requires expectedTaskVersion and confirmation.")
+    @Tool("Move or assign a task to a sprint (or set sprintId=null to move to backlog). Requires confirmation.")
     public Object assignTaskToSprint(
             @P("The ID of the task") Long taskId,
             @P("The ID of the target sprint, or null to move it to the backlog") Long sprintId,

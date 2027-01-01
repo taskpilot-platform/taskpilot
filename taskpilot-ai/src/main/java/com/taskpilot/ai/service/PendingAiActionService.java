@@ -4,6 +4,7 @@ import com.taskpilot.ai.dto.ConfirmationRequiredDto;
 import com.taskpilot.ai.entity.ChatMessageEntity;
 import com.taskpilot.ai.repository.ChatMessageRepository;
 import dev.langchain4j.store.memory.chat.ChatMemoryStore;
+import com.taskpilot.ai.tools.ToolExecutionContext;
 import com.taskpilot.ai.tools.support.AiToolSupport;
 import com.taskpilot.contracts.user.dto.CurrentActor;
 import com.taskpilot.infrastructure.exception.BusinessException;
@@ -50,7 +51,7 @@ public class PendingAiActionService {
         Object frozenPreview=preview==null?null:AiToolSupport.immutableValue(preview);
         String hash=hash(toolName+":"+userId+":"+sessionId+":"+revision+":"+json(frozen)+":"+json(frozenPreview));
         String id=UUID.randomUUID().toString();
-        var dto=new ConfirmationRequiredDto(true,id,toolName,summary,frozen,
+        var dto=new ConfirmationRequiredDto(true,id,toolName,ToolExecutionContext.nameRecords(summary),frozen,
                 frozenPreview,clock.instant().plus(TTL),hash);
         synchronized(actions) {
             cleanupExpired();

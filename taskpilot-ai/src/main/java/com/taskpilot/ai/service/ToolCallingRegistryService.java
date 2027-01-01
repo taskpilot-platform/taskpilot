@@ -4,6 +4,7 @@ import com.taskpilot.ai.tools.ProviderToolSchemas;
 import com.taskpilot.ai.tools.TaskPilotAiTools;
 import com.taskpilot.ai.tools.ToolExecutionContext;
 import com.taskpilot.ai.tools.selection.ToolSelectionPolicy;
+import com.taskpilot.ai.tools.support.ToolReferences;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.service.tool.ToolExecutor;
@@ -26,23 +27,34 @@ import java.util.stream.Collectors;
 @Service
 public class ToolCallingRegistryService {
 
+    /** Lets a model ask for tools that the selection for its question left out. */
+    public static final String TOOL_FINDER = "findTools";
+
     private final TaskPilotAiTools taskPilotAiTools;
     private final SmartRoutingService smartRoutingService;
     private final ToolSelectionPolicy toolSelectionPolicy;
     private final AiToolAccessPolicy accessPolicy;
     private final AiToolResultCache localCache;
+    private final ToolReferences references;
     private final Map<Long,Instant> warmupTimes = new java.util.LinkedHashMap<>();
 
     @org.springframework.beans.factory.annotation.Autowired
     public ToolCallingRegistryService(
             TaskPilotAiTools taskPilotAiTools,
             SmartRoutingService smartRoutingService,
-            ToolSelectionPolicy toolSelectionPolicy, AiToolAccessPolicy accessPolicy, AiToolResultCache localCache) {
+            ToolSelectionPolicy toolSelectionPolicy, AiToolAccessPolicy accessPolicy, AiToolResultCache localCache,
+            ToolReferences references) {
         this.taskPilotAiTools = taskPilotAiTools;
         this.smartRoutingService = smartRoutingService;
         this.toolSelectionPolicy = toolSelectionPolicy != null ? toolSelectionPolicy : new ToolSelectionPolicy();
         this.accessPolicy = accessPolicy;
         this.localCache = localCache;
+        this.references = references;
+    }
+
+    public ToolCallingRegistryService(TaskPilotAiTools tools, SmartRoutingService routing, ToolSelectionPolicy selection,
+            AiToolAccessPolicy accessPolicy, AiToolResultCache localCache) {
+        this(tools, routing, selection, accessPolicy, localCache, null);
     }
 
     public ToolCallingRegistryService(TaskPilotAiTools tools, SmartRoutingService routing, ToolSelectionPolicy selection) {
@@ -55,6 +67,8 @@ public class ToolCallingRegistryService {
         this(taskPilotAiTools, smartRoutingService, new ToolSelectionPolicy());
     }
 
+    /** As the tools declare themselves. The model sees {@link #toolSpecifications} */
+    private Map<String, ToolSpecification> declaredTools;
     private List<ToolSpecification> toolSpecifications;
     private Map<String, ToolExecutor> toolExecutors;
     private Map<String, ToolMeta> toolMetadataRegistry;
@@ -64,7 +78,10 @@ public class ToolCallingRegistryService {
         ToolService toolService = new ToolService();
         toolService.tools(List.of(taskPilotAiTools));
 
-        this.toolSpecifications = List.copyOf(toolService.toolSpecifications());
+        this.declaredTools = toolService.toolSpecifications().stream()
+                .collect(Collectors.toUnmodifiableMap(ToolSpecification::name, specification -> specification));
+        this.toolSpecifications = toolService.toolSpecifications().stream()
+                .map(specification -> references == null ? specification : ToolReferences.forModel(specification)).toList();
         this.toolExecutors = Map.copyOf(toolService.toolExecutors());
 
         initToolMetadata();
@@ -158,6 +175,7 @@ public class ToolCallingRegistryService {
         registerMutation("recommendAndAssignTask", Set.of(ToolScope.TASK, ToolScope.ASSIGNMENT, ToolScope.AHP, ToolScope.MEMBER), List.of("assign", "giao viec", "phan cong", "gan luon", "phu hop", "best member", "nguoi phu hop"), 50, false);
         
         // GENERAL / ACTIONS
+        register(TOOL_FINDER, Set.of(ToolScope.GENERAL), List.of(), 10, true);
         registerMutation("confirmPendingAction", Set.of(ToolScope.GENERAL), List.of("confirm", "dong y", "xac nhan"), 40, false);
         registerMutation("cancelPendingAction", Set.of(ToolScope.GENERAL), List.of("cancel", "huy", "tu choi"), 40, false);
         register("smartQuery", Set.of(ToolScope.GENERAL, ToolScope.PROJECT, ToolScope.TASK, ToolScope.MEMBER, ToolScope.SPRINT, ToolScope.NOTIFICATION), List.of("smart query", "multi query", "truy van nhieu", "lay nhieu du lieu", "du an va thanh vien", "du an va task", "nhieu thong tin", "project and members", "batch query", "parallel"), 95, false);
@@ -292,6 +310,24 @@ public class ToolCallingRegistryService {
     }
 
 
+    private String findTools(String argumentsJson) {
+        List<String> found = openedTools(argumentsJson);
+        return found.isEmpty()
+                ? "All tools: " + declaredTools.keySet().stream().sorted().collect(Collectors.joining(", "))
+                        + ". Call " + TOOL_FINDER + " with the names you need."
+                : "Offered from your next step on: " + String.join(", ", found) + ".";
+    }
+
+    /** The existing tools named in a call of {@link #TOOL_FINDER}. */
+    public List<String> openedTools(String argumentsJson) {
+        try {
+            String names = COMPACT_MAPPER.readTree(argumentsJson == null ? "{}" : argumentsJson).path("names").asText("");
+            return java.util.Arrays.stream(names.split("[,\\s]+")).filter(declaredTools::containsKey).distinct().toList();
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            return List.of();
+        }
+    }
+
     private boolean isReadOnlyTool(String toolName) {
         if (toolName == null) return false;
         String lower = toolName.toLowerCase();
@@ -344,6 +380,7 @@ public class ToolCallingRegistryService {
         Long userId = ctx != null ? ctx.userId() : null;
         Long sessionId = ctx != null ? ctx.sessionId() : null;
 
+        java.util.Collection<String> recordNames = List.of();
         try {
             if (ctx != null && ctx.allowedTools() != null) {
                 if (!ctx.allowedTools().contains(toolName)) {
@@ -352,7 +389,11 @@ public class ToolCallingRegistryService {
                 }
             }
 
-            String args = request.arguments();
+            if (accessPolicy != null) {
+                accessPolicy.authorizeSession(userId, sessionId);
+            }
+
+            String args = request.arguments() == null && references != null ? "{}" : request.arguments();
             if (args != null) {
                 String trimmed = args.trim();
                 boolean isJsonObj = trimmed.startsWith("{") && trimmed.endsWith("}");
@@ -364,6 +405,15 @@ public class ToolCallingRegistryService {
                     com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
                     java.util.Map<String, Object> map = mapper.readValue(trimmed, new com.fasterxml.jackson.core.type.TypeReference<java.util.Map<String, Object>>() {});
                     normalizeToolArguments(toolName, map);
+                    if (references != null && userId != null) {
+                        ToolMeta meta = toolMetadataRegistry.get(toolName);
+                        ToolReferences.Resolved records = references.resolve(
+                                declaredTools.get(toolName), map, meta == null || !meta.readOnly(), userId);
+                        if (records.problem() != null) {
+                            return records.problem();
+                        }
+                        recordNames = records.names().values();
+                    }
                     List<String> missing = missingArguments(toolName, map);
                     if (!missing.isEmpty()) {
                         return "Tool execution failed: Missing required argument(s) for " + toolName + ": " + String.join(", ", missing)
@@ -371,6 +421,9 @@ public class ToolCallingRegistryService {
                     }
                     map.values().removeIf(java.util.Objects::isNull);
                     args = mapper.writeValueAsString(map);
+                } catch (com.taskpilot.infrastructure.exception.BusinessException denied) {
+                    // The record does not exist or is not this user's: the tool must not run with what was given
+                    throw denied;
                 } catch (Exception e) {
                     log.warn("[AI Tools] Failed to normalize arguments for {}: {}", toolName, e.getMessage());
                 }
@@ -385,16 +438,13 @@ public class ToolCallingRegistryService {
             final String finalArgs = request.arguments() != null ? request.arguments() : "";
 
             AiToolResultCache.Key cacheKey = null;
-            if (accessPolicy != null) {
-                accessPolicy.authorizeSession(userId, sessionId);
-                if (accessPolicy.cacheable(toolName)) {
-                    var parsed = COMPACT_MAPPER.readValue(finalArgs.isBlank() ? "{}" : finalArgs,
-                            new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>() {});
-                    String revision = accessPolicy.fingerprint(toolName, parsed, userId, sessionId, false);
-                    cacheKey = new AiToolResultCache.Key(userId, sessionId, toolName, finalArgs, revision);
-                    String cached = bypassCache ? null : localCache.get(cacheKey);
-                    if (cached != null) return cached;
-                }
+            if (accessPolicy != null && accessPolicy.cacheable(toolName)) {
+                var parsed = COMPACT_MAPPER.readValue(finalArgs.isBlank() ? "{}" : finalArgs,
+                        new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>() {});
+                String revision = accessPolicy.fingerprint(toolName, parsed, userId, sessionId, false);
+                cacheKey = new AiToolResultCache.Key(userId, sessionId, toolName, finalArgs, revision);
+                String cached = bypassCache ? null : localCache.get(cacheKey);
+                if (cached != null) return cached;
             }
 
             if ("smartQuery".equals(toolName)) {
@@ -406,7 +456,13 @@ public class ToolCallingRegistryService {
                         .build();
             }
 
-            String result = executor.execute(request, null);
+            if (TOOL_FINDER.equals(toolName)) {
+                return findTools(request.arguments());
+            }
+
+            final ToolExecutionRequest ready = request;
+            String result = recordNames.isEmpty() ? executor.execute(ready, null)
+                    : ToolExecutionContext.callWith(ctx.with(recordNames), () -> executor.execute(ready, null));
             String minimizedResult = minimizeJson(result);
 
             if (cacheKey != null && minimizedResult != null && !minimizedResult.startsWith("ERROR")
@@ -425,9 +481,10 @@ public class ToolCallingRegistryService {
 
     /** Required arguments the model left out. A null is only an answer where the tool gives it a meaning. */
     private List<String> missingArguments(String toolName, Map<String, Object> args) {
-        return toolSpecificationsByName(toolName).stream()
-                .filter(specification -> specification.parameters() != null)
-                .flatMap(specification -> specification.parameters().required().stream())
+        ToolSpecification declared = declaredTools.get(toolName);
+        return declared == null || declared.parameters() == null ? List.of() : declared.parameters().required().stream()
+                // Filled in from the task, so without a task it is the task that is missing
+                .filter(name -> references == null || !ToolReferences.TASK_VERSION.equals(name))
                 .filter(name -> !args.containsKey(name)
                         || (args.get(name) == null && !ProviderToolSchemas.nullHasMeaning(toolName, name)))
                 .toList();

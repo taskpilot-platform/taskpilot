@@ -42,7 +42,7 @@ class ToolRegistryParityTest {
     );
 
     private static final Set<String> READ_ONLY_TOOLS = Set.of(
-            "queryProjects", "getProjectStatus", "getProjectLabels", "getUpcomingProjects", "findProjectsDue",
+            "findTools", "queryProjects", "getProjectStatus", "getProjectLabels", "getUpcomingProjects", "findProjectsDue",
             "searchProjectKnowledge",
             "getTaskDetails", "queryTasks", "getSubtasks",
             "getSprintsByProject", "getSprintBacklog", "getSprintBoard",
