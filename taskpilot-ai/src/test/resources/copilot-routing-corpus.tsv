@@ -47,7 +47,12 @@ read	Task 65 đã hoàn thành chưa?	getTaskDetails
 read	Vì sao hạn task 65 bị lùi 2 ngày?	getTaskDetails
 write	Phân công giúp mình việc thiết kế API thanh toán	queryProjects,queryTasks
 write	Tạo task viết báo cáo trong dự án 2	createTask
+write	Tạo việc viết báo cáo trong dự án 2	createTask
+write	Tạo 3 việc con cho task 65	createTask
+write	Tạo việc từ các đầu việc trong cuộc họp gần nhất	createTasksFromMeetingActionItems
 write	Giao task 65 cho Minh	assignTaskToMemberByName,assignTaskToMember
+write	Giao việc này cho Minh	assignTaskToMemberByName,assignTaskToMember
+write	Giao việc này cho người đứng đầu	recommendAndAssignTask
 write	Đổi người khác cho task 65	recommendTaskAssignmentCandidates
 write	Cho Minh làm task 65 đi	assignTaskToMemberByName,assignTaskToMember
 write	Chuyển task 65 sang đang làm	updateTaskStatus
@@ -73,6 +78,7 @@ open	Cho mình hỏi Scrum là gì?	-
 open	Giải thích Kanban cho mình	-
 open	Cho mình vài mẹo quản lý thời gian	-
 open	Viết giúp mình một đoạn giới thiệu bản thân ngắn gọn	-
+open	Viết giúp mình một đoạn ngắn về tạo động lực làm việc	-
 open	Sự khác nhau giữa Scrum và Kanban	-
 open	Agile là gì?	-
 open	Hôm nay là thứ mấy?	-

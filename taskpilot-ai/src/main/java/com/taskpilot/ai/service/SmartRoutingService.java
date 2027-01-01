@@ -399,7 +399,7 @@ public class SmartRoutingService {
         Set<ToolScope> scopes = EnumSet.noneOf(ToolScope.class);
         String normalized = normalize(stripQuotedPayloads(message));
         
-        if (containsAny(normalized, List.of("task", "subtask", "cong viec", "cong việc", "tao task", "tao cong viec", "status", "nhiem vu"))) scopes.add(ToolScope.TASK);
+        if (containsAny(normalized, List.of("task", "subtask", "cong viec", "cong việc", "tao task", "tao cong viec", "tao viec", "viec con", "dau viec", "status", "nhiem vu"))) scopes.add(ToolScope.TASK);
         if (containsAny(normalized, List.of("sprint", "chu ky"))) scopes.add(ToolScope.SPRINT);
         if (containsAny(normalized, List.of("project", "du an"))) scopes.add(ToolScope.PROJECT);
         if (containsAny(normalized, List.of("giao", "gan cho", "gan luon", "gan task", "gan viec", "gan nguoi", "assign", "reassign", "assigned", "unassigned", "assignee", "phan cong", "phu hop", "ai lam", "member", "thanh vien", "recommend", "recommendation", "goi y", "skill", "ky nang", "kỹ năng", "level", "profile", "ho so"))) {
@@ -1026,6 +1026,8 @@ public class SmartRoutingService {
                     + "|\\bdanh dau\\b(?:\\s+[a-z0-9]+){0,6}\\s+(?:xong|hoan thanh|done)\\b"
                     // "Cho Minh làm task 65", but not "Cho tôi biết ai làm task 65"
                     + "|\\bcho\\s+(?:(?!(?:ai|biet|xem|hoi|nguoi)\\b)[a-z0-9]+\\s+){1,4}lam\\s+(?:task|cong viec|nhiem vu|viec (?:nay|do|kia))\\b"
+                    // "Tạo việc viết báo cáo", "Tạo giúp mình 3 việc con", but not "tạo động lực làm việc"
+                    + "|\\btao\\s+(?:[a-z0-9]+\\s+){0,3}(?<!\\blam )viec\\b"
                     // "Hạn task 65 lùi 2 ngày", but not "Hạn task 65 bị lùi"
                     + "|\\b(?:han|deadline)\\b(?:\\s+(?!(?:bi|da|duoc)\\b)[a-z0-9]+){0,5}\\s+(?:lui|keo dai)\\b"
                     + "|\\b(?:lui|day|gia|keo dai|rut ngan)\\s+(?:han|deadline)\\b"

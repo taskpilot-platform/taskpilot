@@ -97,7 +97,7 @@ public class ToolCallingRegistryService {
         register("getTaskDetails", Set.of(ToolScope.TASK), List.of("chi tiet", "detail", "cv", "nv"), 50, true);
         register("queryTasks", Set.of(ToolScope.TASK, ToolScope.PROJECT, ToolScope.ASSIGNMENT), List.of("list task", "danh sach task", "cac cong viec", "cv", "nv", "unassigned", "not assigned", "chua gan", "chua phan cong", "chua duoc phan cong", "trong", "ch"), 60, true);
         register("getSubtasks", Set.of(ToolScope.TASK), List.of("subtask", "task con"), 20, false);
-        registerMutation("createTask", Set.of(ToolScope.TASK), List.of("create task", "new task", "tao task", "tạo task", "tao cong viec", "tạo công việc", "them task", "them cong viec"), 60, false);
+        registerMutation("createTask", Set.of(ToolScope.TASK), List.of("create task", "new task", "tao task", "tạo task", "tao cong viec", "tạo công việc", "tao viec", "them task", "them cong viec"), 60, false);
         registerMutation("createSuccessorTask", Set.of(ToolScope.TASK), List.of("successor", "follow up", "follow-up", "bug tiep theo", "task ke tiep"), 35, false);
         registerMutation("submitTaskWork", Set.of(ToolScope.TASK), List.of("submit", "nop bai", "nop task", "gui duyet", "submit task", "hoan thanh", "xong", "done"), 45, false);
         registerMutation("withdrawTaskSubmission", Set.of(ToolScope.TASK), List.of("withdraw", "rut lai", "huy nop", "rut bai nop"), 40, false);
