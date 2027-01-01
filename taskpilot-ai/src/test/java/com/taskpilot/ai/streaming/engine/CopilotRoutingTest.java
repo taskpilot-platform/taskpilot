@@ -94,6 +94,32 @@ class CopilotRoutingTest {
         assertThat(rig.offeredTools(1)).hasSizeLessThanOrEqualTo(ToolSelectionPolicy.EXPANDED_MAX_TOOLS);
     }
 
+    /** With a list of members at hand a real model ranked people by itself, and the chat disagreed with the task page. */
+    @ParameterizedTest
+    @ValueSource(strings = {"Việc Thêm API xuất báo cáo tuần nên giao cho ai?", "Xem lại giúp tôi, việc này nên giao cho ai?",
+            "Gợi ý người phù hợp cho việc Thêm API xuất báo cáo tuần", "Ai phù hợp nhất để làm task 65?", "Who should do task 65?"})
+    void whoShouldDoATaskIsAnsweredByTheRankingOnly(String question) throws Exception {
+        CopilotEngineRig rig = answerInWords(question);
+
+        assertThat(rig.requests).as("an answer without the ranking is tried once more").hasSize(2);
+        for (int request = 0; request < 2; request++) {
+            assertThat(rig.offeredTools(request)).contains("recommendTaskAssignmentCandidates", "queryTasks")
+                    .doesNotContain("recommendAssignmentCandidates", "queryProjectMembers", "getMemberWorkload", "searchSystemSkills", "smartQuery");
+        }
+    }
+
+    @Test
+    void aQuestionAboutADocumentStillSearchesIt() throws Exception {
+        assertThat(answerInWords("Theo tài liệu dự án, việc này cần người phù hợp thế nào?").offeredTools(0)).contains("searchProjectKnowledge");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Ai đang quá tải?", "Dự án 2 có những ai?", "Việc nào phù hợp nhất với kỹ năng của tôi?"})
+    void otherQuestionsAboutPeopleKeepTheirLists(String question) throws Exception {
+        assertThat(answerInWords(question).offeredTools(0))
+                .containsAnyOf("queryProjectMembers", "getMemberWorkload", "getMySkills", "smartQuery");
+    }
+
     /** These tools refuse to run without the task's current version, which has to be read first. */
     @ParameterizedTest
     @ValueSource(strings = {"Giao việc này cho người đứng đầu", "Giao việc này cho Minh", "Giao luôn cho người đứng đầu đi",

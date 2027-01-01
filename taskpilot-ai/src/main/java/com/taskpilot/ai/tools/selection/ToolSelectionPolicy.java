@@ -40,6 +40,25 @@ public class ToolSelectionPolicy {
         "withdrawTaskSubmission"
     );
 
+    private static final List<String> ASKS_WHO = List.of(
+        "giao cho ai", "giao ai", "gan cho ai", "gan ai", "phan cong cho ai", "phan cong ai", "chon ai", "ai nen",
+        "ai phu hop", "ai hop", "nguoi phu hop", "goi y nguoi", "goi y lai nguoi", "goi y ai", "de xuat nguoi",
+        "de xuat ai", "de xuat nhan su", "nguoi nhan viec", "who should", "best person", "recommend assignee",
+        "recommend someone", "suggest assignee", "suggest someone"
+    );
+    private static final List<String> NAMES_A_TASK = List.of("task", "viec", "cong viec", "nhiem vu");
+    private static final List<String> NAMES_A_DOCUMENT = List.of("tai lieu", "quy dinh", "quy trinh", "quy uoc", "dac ta");
+    private static final List<String> RANKS_PEOPLE_FOR_A_TASK = List.of("recommendTaskAssignmentCandidates", "queryTasks");
+
+    /**
+     * "Who should do this task" has one answer in the product, the ranking on the task page. Given lists of people,
+     * skills or workload instead, a model makes up its own.
+     */
+    private static final Set<String> TEMPTS_TO_RANK_BY_ITSELF = Set.of(
+        "getMemberWorkload", "getMemberWorkloadByMemberId", "getMySkills", "queryProjectMembers",
+        "recommendAssignmentCandidates", "searchProjectKnowledge", "searchSystemSkills", "smartQuery"
+    );
+
     private static final Pattern NUMBERED_TASK = Pattern.compile("\\b(?:task|cong viec|nhiem vu)\\s+(?:id\\s+|so\\s+)?\\d+\\b");
 
     private static final Set<String> REDUNDANT_UPDATE_TOOLS = Set.of(
@@ -100,7 +119,13 @@ public class ToolSelectionPolicy {
             selected.add(TASK_READER);
         }
 
-        needed.stream().filter(allTools::containsKey)
+        boolean asksWho = asksWhoShouldDoATask(message);
+        Set<String> withheld = asksWho ? TEMPTS_TO_RANK_BY_ITSELF : Set.of();
+        if (asksWho) {
+            RANKS_PEOPLE_FOR_A_TASK.stream().filter(allTools::containsKey).forEach(selected::add);
+        }
+
+        needed.stream().filter(allTools::containsKey).filter(tool -> !withheld.contains(tool))
                 .limit(Math.max(0, maxTools - selected.size())).forEach(selected::add);
 
         // 2. Knowledge / Document inquiry heuristic
@@ -112,7 +137,8 @@ public class ToolSelectionPolicy {
             ))
             || KeywordMatcher.matchesAny(normalized, List.of("la gi", "the nao", "nhu the nao", "o dau", "sao"));
 
-        if (isKnowledgeInquiry && selected.size() < maxTools && allTools.containsKey("searchProjectKnowledge")) {
+        if (isKnowledgeInquiry && !withheld.contains("searchProjectKnowledge") && selected.size() < maxTools
+            && allTools.containsKey("searchProjectKnowledge")) {
             selected.add("searchProjectKnowledge");
         }
 
@@ -130,7 +156,7 @@ public class ToolSelectionPolicy {
             String name = meta.toolName();
 
             // Skip redundant full-update tools in favor of patch
-            if (REDUNDANT_UPDATE_TOOLS.contains(name)) {
+            if (REDUNDANT_UPDATE_TOOLS.contains(name) || withheld.contains(name)) {
                 continue;
             }
 
@@ -210,6 +236,12 @@ public class ToolSelectionPolicy {
                 selected.size(), maxTools, normalized.length() > 50 ? normalized.substring(0, 50) + "..." : normalized, selected);
 
         return new ArrayList<>(selected);
+    }
+
+    public static boolean asksWhoShouldDoATask(String message) {
+        String normalized = KeywordMatcher.normalize(message);
+        return KeywordMatcher.matchesAny(normalized, ASKS_WHO) && KeywordMatcher.matchesAny(normalized, NAMES_A_TASK)
+            && !KeywordMatcher.matchesAny(normalized, NAMES_A_DOCUMENT);
     }
 
     private boolean matchesActionVerbFamily(String toolName, String normalized) {

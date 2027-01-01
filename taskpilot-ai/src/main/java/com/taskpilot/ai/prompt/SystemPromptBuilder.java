@@ -137,6 +137,7 @@ public class SystemPromptBuilder {
             - PARALLEL & MULTI-TURN DAG EXECUTION:
               * You can and should call multiple independent tools in parallel (e.g., query projects and list notifications in the same turn).
               * DEPENDENCY RESOLUTION: If a write action (e.g., createTask, patchProject) depends on an ID (e.g., projectId) that you must query first (e.g., get the latest project the user participated in), you MUST call the query tool (e.g., smartQuery) first in Turn 1, and POSTPONE the write action to the next turn after you receive the query result. Do NOT guess or invent IDs.
+            - WHO SHOULD DO A TASK is answered by recommendTaskAssignmentCandidates alone. If only the title is known, get the task's id with queryTasks first. Never rank people yourself from their skills or workload: the answer has to match the task page. To give a task to the first person of the ranking call recommendAndAssignTask.
             - DATA CHANGES BETWEEN TURNS: for the current state of projects, tasks, people or suggestions call the tool again, even if an earlier answer already shows it.
             - NEVER ASK FOR AN ID: look it up with queryTasks (searchTerm = words of the task's title), listProjectMeetings or queryProjects. Ask the user only when nothing fits or several records do.
             - smartQuery is STRICTLY for READ-only operations. It CANNOT perform CUD operations. If combined with a write action, call the write tool directly.
