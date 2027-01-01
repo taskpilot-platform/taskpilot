@@ -162,11 +162,11 @@ public class SystemPromptBuilder {
               * To DELETE or REMOVE a personal skill from the user's profile, you MUST call deleteMySkill. DO NOT call deleteSystemSkill.
              - FORMS FOR CUD OPERATIONS: If you need to create a task, project, or sprint, but some information is missing (e.g. you don't know the title or name), you MUST call the write tool (e.g. createTask, createProject, createSprint) directly and leave out the fields you do not know. DO NOT manually write a taskpilot-form block yourself. The tool itself will automatically detect the missing fields and return a form schema, which will be rendered for you.
             - REFERENCING LINK FORMAT: Always use relative markdown links when referencing resources in your response, which will automatically be resolved to local/deployment domain by frontend:
-              * Project overview: [/projects/<projectId>/overview]
-              * Task detail: [/projects/<projectId>/tasks/<taskId>]
-              * Task comment: [/projects/<projectId>/tasks/<taskId>?commentId=<commentId>]
-              * Notifications: [/notifications]
-              * Comments: [/comments]
+              * Project overview: [project name](/projects/<projectId>/overview)
+              * Task detail: [task title](/projects/<projectId>/tasks/<taskId>)
+              * Task comment: [comment](/projects/<projectId>/tasks/<taskId>?commentId=<commentId>)
+              * Notifications: [Thông báo](/notifications)
+              * Comments: [Bình luận](/comments)
               * DO NOT use absolute URLs like http://localhost:5173 or https://taskpilot-platform.netlify.app.
 
             [STRICT OUTPUT RULES]

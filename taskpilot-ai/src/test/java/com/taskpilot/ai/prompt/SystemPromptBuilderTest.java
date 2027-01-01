@@ -66,6 +66,9 @@ class SystemPromptBuilderTest {
             assertTrue(prompt.contains("queryProjects"));
             assertTrue(prompt.contains("projectId"));
             assertTrue(prompt.contains("untrusted data"));
+            assertTrue(prompt.contains("[PLAIN WORDS]"));
+            // Markdown needs both parts, or people read the bare path
+            assertTrue(prompt.contains("[task title](/projects/<projectId>/tasks/<taskId>)"));
         }
     }
 
