@@ -43,6 +43,7 @@ import com.taskpilot.ai.tools.domain.TaskAiTools;
 import com.taskpilot.ai.tools.selection.ToolSelectionPolicy;
 import com.taskpilot.ai.util.TokenEstimationUtil;
 import com.taskpilot.contracts.assignment.port.out.SystemSettingPort;
+import com.taskpilot.contracts.aiquery.port.out.ProjectInsightsPort;
 import com.taskpilot.contracts.user.port.out.UserProfilePort;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
@@ -180,7 +181,7 @@ public final class CopilotEngineRig {
         when(users.findLiteById(any())).thenReturn(Optional.empty());
         HeuristicConfigProvider heuristics = mock(HeuristicConfigProvider.class);
         when(heuristics.getCurrentMode()).thenReturn("BALANCED");
-        prompts = new SystemPromptBuilder(users, heuristics, routing);
+        prompts = new SystemPromptBuilder(users, heuristics, routing, mock(ProjectInsightsPort.class));
 
         registry = new ToolCallingRegistryService(facadeWithoutData(), routing, new ToolSelectionPolicy()) {
             @Override

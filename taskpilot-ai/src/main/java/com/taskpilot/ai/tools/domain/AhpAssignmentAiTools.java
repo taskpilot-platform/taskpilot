@@ -154,11 +154,12 @@ public class AhpAssignmentAiTools {
         Long resolvedTaskId = toLong(taskId);
         Long resolvedMemberId = toLong(memberId);
         UUID requestId = UUID.randomUUID();
+        TaskDetailDto task = taskCommandPort.getTaskDetails(resolvedTaskId, userId);
         return pendingAiActionService.create(
                 userId,
                 sessionId,
                 "assignTaskToMember",
-                "Assign task " + taskId + " to member " + memberId,
+                "Giao " + named(resolvedTaskId, task) + " cho " + memberName(task, resolvedMemberId, userId),
                 args("taskId", resolvedTaskId, "memberId", resolvedMemberId, "reason", safeReason,
                         "expectedTaskVersion", expectedTaskVersion, "requestId", requestId.toString()),
                 null,
@@ -194,7 +195,7 @@ public class AhpAssignmentAiTools {
                 userId,
                 sessionId,
                 "assignTaskToMember",
-                "Assign task " + taskId + " to " + member.fullName() + " (user specified)",
+                "Giao " + named(resolvedTaskId, task) + " cho " + member.fullName(),
                 args("taskId", resolvedTaskId, "memberId", member.memberId(), "memberName", member.fullName(),
                         "reason", safeReason, "source", "user_specified_assignee",
                         "expectedTaskVersion", expectedTaskVersion, "requestId", requestId.toString()),
@@ -282,8 +283,8 @@ public class AhpAssignmentAiTools {
                 userId,
                 sessionId,
                 "recommendAndAssignTask",
-                (shouldPersistProvidedSkills ? "Save required skills and assign task " : "Assign task ")
-                        + taskId + " to " + selectedName + " (top recommended candidate)",
+                (shouldPersistProvidedSkills ? "Lưu kỹ năng cần rồi giao " : "Giao ")
+                        + named(resolvedTaskId, task) + " cho " + selectedName + " (đứng đầu gợi ý)",
                 pendingArgs,
                 preview,
                 () -> {
@@ -327,6 +328,19 @@ public class AhpAssignmentAiTools {
                         ? () -> recommendationDecisionService.recordRejectedIfUndecided(
                                 userId, snapshotId, "USER_CANCELLED_CONFIRMATION", null)
                         : null);
+    }
+
+
+    /** The card is all a person sees before agreeing, so it names the task and not only its number. */
+    private static String named(Long taskId, TaskDetailDto task) {
+        return task == null || !hasText(task.title()) ? "việc #" + taskId : "việc \"" + task.title() + "\" (#" + taskId + ")";
+    }
+
+    private String memberName(TaskDetailDto task, Long memberId, Long userId) {
+        List<ProjectMemberDto> members = task == null ? null : projectInsightsPort.getProjectMembers(task.projectId(), userId);
+        return members == null ? "thành viên #" + memberId : members.stream()
+                .filter(member -> memberId != null && memberId.equals(member.memberId()))
+                .map(ProjectMemberDto::fullName).findFirst().orElse("thành viên #" + memberId);
     }
 
 

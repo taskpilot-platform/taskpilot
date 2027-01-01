@@ -1,6 +1,7 @@
 package com.taskpilot.ai.service;
 
 import com.taskpilot.ai.context.ChatHistoryCompactor;
+import com.taskpilot.ai.context.EarlierRecords;
 import com.taskpilot.ai.entity.AiChatRequestEntity.Phase;
 import com.taskpilot.ai.entity.ChatMessageEntity;
 import com.taskpilot.ai.entity.ChatMessageEntity.SenderType;
@@ -100,8 +101,10 @@ public class AiStreamingService {
                 .content(userInput)
                 .build());
 
-        String systemPrompt = promptBuilder.buildSystemPrompt(userId);
-        List<ChatMessage> history = sessionChatMemoryService.appendUserMessage(sessionId, systemPrompt, userInput);
+        String basePrompt = promptBuilder.buildSystemPrompt(userId);
+        List<ChatMessage> stored = sessionChatMemoryService.appendUserMessage(sessionId, basePrompt, userInput);
+        String systemPrompt = EarlierRecords.addTo(basePrompt, EarlierRecords.in(stored));
+        List<ChatMessage> history = EarlierRecords.strip(stored);
         List<ChatMessage> requestHistory = compactor.compactHistoryForRequest(
                 promptBuilder.withSystemPrompt(history, systemPrompt),
                 "initial");

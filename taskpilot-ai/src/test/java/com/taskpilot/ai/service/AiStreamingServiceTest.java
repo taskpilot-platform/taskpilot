@@ -141,4 +141,31 @@ class AiStreamingServiceTest {
         verify(chatStreamStatusService).updatePhase(eq(1L), eq("msg-valid"), eq(Phase.ROUTING), any(), any(), any());
         verify(chatStreamStatusService).updatePhase(eq(1L), eq("msg-valid"), eq(Phase.THINKING), eq("mock-model"), any(), any());
     }
+
+    @Test
+    void aFollowUpQuestionCarriesTheIdsOfTheRecordsUsedBefore() {
+        ChatSessionEntity session = new ChatSessionEntity();
+        session.setId(1L);
+        when(sessionRepository.findByIdAndUserId(1L, 100L)).thenReturn(Optional.of(session));
+        when(messageRepository.findFirstBySessionIdAndSenderAndClientMessageId(eq(1L), eq(SenderType.USER), anyString()))
+                .thenReturn(Optional.empty());
+        when(promptBuilder.buildSystemPrompt(100L)).thenReturn("context\n[TASKPILOT TOOL WORKFLOW RULES]");
+        String ids = com.taskpilot.ai.context.EarlierRecords.mark(List.of(
+                java.util.Map.of("name", "summarizeMeeting", "arguments", "{\"projectId\":2027,\"meetingId\":20001}")));
+        when(sessionChatMemoryService.appendUserMessage(eq(1L), anyString(), eq("Tạo việc từ cuộc họp đó"))).thenReturn(List.of(
+                UserMessage.from("Tóm tắt cuộc họp"), dev.langchain4j.data.message.AiMessage.from("Chốt ba việc." + ids),
+                UserMessage.from("Tạo việc từ cuộc họp đó")));
+        when(compactor.compactHistoryForRequest(any(), any())).thenAnswer(call -> call.getArgument(0));
+        when(promptBuilder.withSystemPrompt(anyList(), anyString())).thenAnswer(call -> call.getArgument(0));
+        when(routingService.route(anyString(), anyList())).thenReturn(
+                new SmartRoutingService.RoutingDecision(chatModel, "model", false, true));
+
+        streamingService.streamChat(1L, 100L, "Tạo việc từ cuộc họp đó", "msg-2");
+
+        org.mockito.ArgumentCaptor<String> prompt = org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.ArgumentCaptor<List<ChatMessage>> sent = org.mockito.ArgumentCaptor.captor();
+        verify(promptBuilder).withSystemPrompt(sent.capture(), prompt.capture());
+        org.junit.jupiter.api.Assertions.assertTrue(prompt.getValue().contains("meetingId=20001, projectId=2027"), prompt.getValue());
+        org.junit.jupiter.api.Assertions.assertFalse(sent.getValue().toString().contains("[[records"), "the user's history stays clean");
+    }
 }

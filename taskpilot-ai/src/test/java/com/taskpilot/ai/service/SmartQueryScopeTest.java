@@ -466,7 +466,7 @@ class SmartQueryScopeTest {
 
     @Test
     void everyExampleGivenToTheModelIsAValidCall() throws Exception {
-        String compactPrompt = new SystemPromptBuilder(null, null, null).buildCompactSystemPrompt("");
+        String compactPrompt = new SystemPromptBuilder(null, null, null, null).buildCompactSystemPrompt("");
         String toolDescription = ((P) smartQueryTool().getParameterAnnotations()[0][0]).value();
 
         for (String source : List.of(compactPrompt, AiPromptConstants.MASTER_PROMPT_TEMPLATE, toolDescription)) {
