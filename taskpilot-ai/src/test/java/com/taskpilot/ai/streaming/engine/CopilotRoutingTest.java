@@ -94,6 +94,17 @@ class CopilotRoutingTest {
         assertThat(rig.offeredTools(1)).hasSizeLessThanOrEqualTo(ToolSelectionPolicy.EXPANDED_MAX_TOOLS);
     }
 
+    /** These tools refuse to run without the task's current version, which has to be read first. */
+    @ParameterizedTest
+    @ValueSource(strings = {"Giao việc này cho người đứng đầu", "Giao việc này cho Minh", "Giao luôn cho người đứng đầu đi",
+            "Gán cho Minh", "Assign it to Minh"})
+    void aToolThatNeedsTheTaskVersionComesWithTheOneThatReadsIt(String command) throws Exception {
+        assertThat(answerInWords(command, SUGGESTION_FOR_TASK_65).offeredTools(0))
+                .containsAnyOf("recommendAndAssignTask", "assignTaskToMemberByName", "assignTaskToMember")
+                .contains("getTaskDetails")
+                .hasSizeLessThanOrEqualTo(ToolSelectionPolicy.DEFAULT_MAX_TOOLS);
+    }
+
     @ParameterizedTest
     @MethodSource("open")
     void aGeneralQuestionIsAnsweredInWords(String question, List<String> none) throws Exception {

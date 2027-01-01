@@ -30,6 +30,16 @@ public class ToolSelectionPolicy {
         "cancelPendingAction"
     );
 
+    private static final String TASK_READER = "getTaskDetails";
+
+    /** These tools refuse to run without the task's current version, which {@link #TASK_READER} returns. */
+    private static final Set<String> NEEDS_TASK_VERSION = Set.of(
+        "assignTaskToMember", "assignTaskToMemberByName", "assignTaskToSprint", "createSuccessorTask", "deleteTask",
+        "moveTaskKanban", "patchTask", "recommendAndAssignTask", "reopenTask", "reviewTaskSubmission",
+        "submitTaskWork", "supersedeTaskEvaluation", "updateTask", "updateTaskRequiredSkills", "updateTaskStatus",
+        "withdrawTaskSubmission"
+    );
+
     private static final Pattern NUMBERED_TASK = Pattern.compile("\\b(?:task|cong viec|nhiem vu)\\s+(?:id\\s+|so\\s+)?\\d+\\b");
 
     private static final Set<String> REDUNDANT_UPDATE_TOOLS = Set.of(
@@ -86,8 +96,8 @@ public class ToolSelectionPolicy {
         }
 
         // A numbered task: its project and current version are only known after reading it
-        if (NUMBERED_TASK.matcher(normalized).find() && allTools.containsKey("getTaskDetails")) {
-            selected.add("getTaskDetails");
+        if (NUMBERED_TASK.matcher(normalized).find() && allTools.containsKey(TASK_READER)) {
+            selected.add(TASK_READER);
         }
 
         needed.stream().filter(allTools::containsKey)
@@ -188,6 +198,10 @@ public class ToolSelectionPolicy {
         for (ScoredCandidate cand : scoredList) {
             if (selected.size() >= maxTools) {
                 break;
+            }
+            // "Giao việc này cho Minh" names no number, yet the assignment still needs the task's version
+            if (NEEDS_TASK_VERSION.contains(cand.name()) && selected.size() + 1 < maxTools && allTools.containsKey(TASK_READER)) {
+                selected.add(TASK_READER);
             }
             selected.add(cand.name());
         }
