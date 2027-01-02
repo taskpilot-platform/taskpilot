@@ -156,11 +156,15 @@ public class AhpAssignmentAiTools {
         Long resolvedMemberId = toLong(memberId);
         UUID requestId = UUID.randomUUID();
         TaskDetailDto task = taskCommandPort.getTaskDetails(resolvedTaskId, userId);
+        String recipient = memberName(task, resolvedMemberId, userId);
+        if (!recipientMentioned(resolvedMemberId, recipient, userId)) {
+            return missingRecipient();
+        }
         return pendingAiActionService.create(
                 userId,
                 sessionId,
                 "assignTaskToMember",
-                "Giao " + named(resolvedTaskId, task) + " cho " + memberName(task, resolvedMemberId, userId),
+                "Giao " + named(resolvedTaskId, task) + " cho " + recipient,
                 args("taskId", resolvedTaskId, "memberId", resolvedMemberId, "reason", safeReason,
                         "expectedTaskVersion", expectedTaskVersion, "requestId", requestId.toString()),
                 null,
@@ -187,6 +191,9 @@ public class AhpAssignmentAiTools {
         Long resolvedTaskId = toLong(taskId);
         TaskDetailDto task = taskCommandPort.getTaskDetails(resolvedTaskId, userId);
         ProjectMemberDto member = resolveProjectMemberByName(projectInsightsPort, task.projectId(), memberName, userId);
+        if (!recipientMentioned(member.memberId(), memberName, userId)) {
+            return missingRecipient();
+        }
         String safeReason = hasText(reason)
                 ? reason
                 : "User explicitly requested assignment to " + member.fullName() + ".";
@@ -331,6 +338,30 @@ public class AhpAssignmentAiTools {
                         : null);
     }
 
+
+    /** A name supplied by the model alone is not a user's choice. Ranked requests have their own tool. */
+    private static boolean recipientMentioned(Long memberId, String suppliedName, Long userId) {
+        var context = ToolExecutionContext.get();
+        if (context == null || context.allowedTools() == null) {
+            return true; // No model is involved.
+        }
+        String input = " " + normalizeName(context.userInput()) + " ";
+        if (input.contains(" " + memberId + " ")) {
+            return true;
+        }
+        if (Objects.equals(memberId, userId) && (input.contains(" cho toi ") || input.contains(" cho minh ")
+                || input.contains(" to me ") || input.contains(" myself "))) {
+            return true;
+        }
+        String name = normalizeName(suppliedName);
+        return !name.isEmpty() && input.contains(" " + name + " ");
+    }
+
+    private static Map<String, Object> missingRecipient() {
+        return Map.of("notRun", true, "reason",
+                "The user did not name this person. If asked to assign the best match, call recommendAndAssignTask "
+                + "with the task only. If a name was given, use exactly the words the user typed. Otherwise ask who they mean.");
+    }
 
     /** The card is all a person sees before agreeing, so it names the task and not only its number. */
     private static String named(Long taskId, TaskDetailDto task) {
