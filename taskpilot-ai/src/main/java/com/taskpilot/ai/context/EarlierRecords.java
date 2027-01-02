@@ -18,7 +18,7 @@ import java.util.Set;
  * The ids that earlier turns of a chat worked with. Tool results are not kept in the chat memory, so after "summarise the
  * sprint meeting" a follow-up such as "create tasks from that meeting" would leave the model without the meeting's id.
  * The ids are stored at the end of the answer and return in the system context of the next turn, whichever model takes it.
- * Only argument names ending in "Id" and whole numbers pass, so no text written by a person or a model gets in.
+ * Keep only numeric references. A lookup by name can return the resolved id in its result.
  */
 public final class EarlierRecords {
 
@@ -41,7 +41,22 @@ public final class EarlierRecords {
             for (Object call : calls) {
                 if (call instanceof Map<?, ?> fields && fields.get("arguments") instanceof String arguments) {
                     try {
+                        String result = fields.get("result") instanceof String text ? text.strip() : "";
+                        if (result.startsWith("Tool execution failed:") || result.startsWith("Not run:")) {
+                            continue;
+                        }
+                        JsonNode resolved = result.startsWith("{") && result.endsWith("}") ? JSON.readTree(result) : null;
+                        if (resolved != null && resolved.path("notRun").asBoolean()) {
+                            continue;
+                        }
                         collect(JSON.readTree(arguments), ids);
+                        // A ranking lists many people. Only its subject belongs in the next turn's context.
+                        if (resolved != null && resolved.path("candidates").isArray()
+                                && ("recommendTaskAssignmentCandidates".equals(fields.get("name"))
+                                || "recommendAssignmentCandidates".equals(fields.get("name")))) {
+                            collect(JSON.createObjectNode().put("projectId", resolved.path("projectId").asText())
+                                    .put("taskId", resolved.path("taskId").asText()), ids);
+                        }
                     } catch (JsonProcessingException e) {
                         // Arguments no tool could read name no record either
                     }

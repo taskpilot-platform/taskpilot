@@ -376,8 +376,20 @@ class CopilotRoutingTest {
     // ---- recommending a person
 
     @Test
+    void ambiguousNamesDoNotEndTheLookupAsIfTheRankingWereReady() throws Exception {
+        CopilotEngineRig rig = new CopilotEngineRig(request ->
+                "{\"notRun\":true,\"argument\":\"taskId\",\"options\":[{\"id\":19},{\"id\":21}]}")
+                .on(GROQ, calls("recommendTaskAssignmentCandidates", "{\"taskId\":\"Bộ lọc\"}"),
+                        text("Bạn muốn hỏi bộ lọc nào?"))
+                .ask("Chọn người cho task Bộ lọc");
+        assertThat(rig.offeredTools(1)).contains("recommendTaskAssignmentCandidates");
+        assertThat(rig.finalAnswer()).isEqualTo("Bạn muốn hỏi bộ lọc nào?");
+    }
+
+    @Test
     void aRecommendationMayFirstLookUpTheProject() throws Exception {
-        CopilotEngineRig rig = new CopilotEngineRig(request -> "[]")
+        CopilotEngineRig rig = new CopilotEngineRig(request -> request.name().equals("queryProjects")
+                ? "[]" : "{\"projectId\":2,\"candidates\":[{\"displayName\":\"Minh\",\"rank\":1}]}")
                 .on(GROQ, calls("queryProjects", "{}"), calls("recommendAssignmentCandidates", "{\"projectId\":2}"),
                         text("Minh đang rảnh nhất."))
                 .ask("Trong team ai rảnh vậy?");

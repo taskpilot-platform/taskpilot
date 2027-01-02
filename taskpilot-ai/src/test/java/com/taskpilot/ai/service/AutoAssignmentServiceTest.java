@@ -112,6 +112,17 @@ class AutoAssignmentServiceTest {
     }
 
     @Test
+    void taskExplanationUsesTheRankedDataWithoutAnotherModelCall() {
+        AutoAssignmentResponse response = autoAssignmentService.recommend(
+                PROJECT_ID, 52L, List.of("Java"), 5, REQUESTING_USER_ID);
+        assertTrue(response.aiExplanation().contains("Alice Engineer"));
+        assertTrue(response.aiExplanation().contains("100%"));
+        assertTrue(response.aiExplanation().contains("1 việc"));
+        verifyNoInteractions(explanationModel);
+        verify(aiAuditPort).save(any(AiLogEntity.class));
+    }
+
+    @Test
     @DisplayName("Success: LLM succeeds -> recommendation succeeds, scores unchanged, LLM explanation returned")
     void recommend_WhenLlmSucceeds_ReturnsLlmExplanationAndCorrectScores() {
         String expectedExplanation = "Alice Engineer has excellent Java proficiency and balanced workload.";
