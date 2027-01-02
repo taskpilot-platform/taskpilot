@@ -2,6 +2,8 @@ package com.taskpilot.ai.tools;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.taskpilot.ai.dto.AutoAssignmentResponse;
+import com.taskpilot.ai.dto.CandidateScore;
 import com.taskpilot.ai.service.AiToolAccessPolicy;
 import com.taskpilot.ai.service.AiToolResultCache;
 import com.taskpilot.ai.service.AutoAssignmentService;
@@ -105,6 +107,44 @@ class ToolReferencesTest {
         assertThat(card.path("arguments").path("memberId").asLong()).isEqualTo(20);
         assertThat(card.path("arguments").path("expectedTaskVersion").asLong()).as("the version is not the model's business").isEqualTo(3);
         assertThat(card.path("summary").asText()).contains("Viết báo cáo tuần").contains("Khoa Nguyễn");
+    }
+
+    @Test
+    void aModelCannotPickAnUnmentionedRecipientForARankedAssignment() throws Exception {
+        ToolExecutionContext.set(new ToolExecutionContext.Context(ME, 11L, "Assign the ticket to the highest ranked person",
+                List.of("assignTaskToMember", "assignTaskToMemberByName", "recommendAndAssignTask")));
+        for (JsonNode result : List.of(
+                json("assignTaskToMemberByName", "{\"taskId\":\"66\",\"memberName\":\"Thảo Mai\"}"),
+                json("assignTaskToMember", "{\"taskId\":\"66\",\"memberId\":\"21\"}"))) {
+            assertThat(result.path("notRun").asBoolean()).isTrue();
+            assertThat(result.path("reason").asText()).contains("recommendAndAssignTask");
+            assertThat(result.has("confirmationRequired")).isFalse();
+        }
+
+        CandidateScore winner = CandidateScore.builder().userId(20L).fullName("Khoa Nguyễn").rank(1).build();
+        when(ranking.recommendCandidates(eq(2L), any(), anyInt(), eq(ME)))
+                .thenReturn(AutoAssignmentResponse.builder().projectId(2L).candidates(List.of(winner)).build());
+        JsonNode retry = json("recommendAndAssignTask", "{\"taskId\":\"66\"}");
+        assertThat(retry.path("confirmationRequired").asBoolean()).isTrue();
+        assertThat(retry.path("arguments").path("memberId").asLong()).isEqualTo(20);
+        assertThat(retry.path("summary").asText()).contains("Khoa Nguyễn", "Thiết kế màn hình");
+    }
+
+    @Test
+    void explicitlyNamedMemberStillGetsAConfirmation() throws Exception {
+        ToolExecutionContext.set(new ToolExecutionContext.Context(ME, 11L, "Giao thiết kế màn hình cho Thao",
+                List.of("assignTaskToMemberByName", "recommendAndAssignTask")));
+        JsonNode result = json("assignTaskToMemberByName", "{\"taskId\":\"66\",\"memberName\":\"Thảo\"}");
+        assertThat(result.path("confirmationRequired").asBoolean()).isTrue();
+        assertThat(result.path("arguments").path("memberId").asLong()).isEqualTo(21);
+    }
+
+    @Test
+    void aSingleSharedWordCannotJustifyAPersonTheModelInvented() throws Exception {
+        ToolExecutionContext.set(new ToolExecutionContext.Context(ME, 11L, "Mai giao việc này cho ứng viên tốt nhất",
+                List.of("assignTaskToMemberByName", "recommendAndAssignTask")));
+        JsonNode result = json("assignTaskToMemberByName", "{\"taskId\":\"66\",\"memberName\":\"Thảo Mai\"}");
+        assertThat(result.path("notRun").asBoolean()).isTrue();
     }
 
     @Test

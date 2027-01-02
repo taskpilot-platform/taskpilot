@@ -302,7 +302,7 @@ public class TaskPilotAiTools {
         return notificationAiTools.markAllNotificationsRead();
     }
 
-    @Tool("Assign a task to a project member. Requires confirmation.")
+    @Tool("Assign to a member explicitly identified by the user in this message. Never infer an ID from rank. Requires confirmation.")
     public Object assignTaskToMember(
             @P("The ID of the task") String taskId,
             @P("The ID of the member") String memberId,
@@ -311,7 +311,7 @@ public class TaskPilotAiTools {
         return ahpAssignmentAiTools.assignTaskToMember(taskId, memberId, reason, expectedTaskVersion);
     }
 
-    @Tool("Assign a task to a project member by task ID and member name. Resolves project and member. Requires confirmation.")
+    @Tool("Assign only when the user names a person in this message. For a ranked choice use recommendAndAssignTask. Requires confirmation.")
     public Object assignTaskToMemberByName(
             @P("The ID of the task") String taskId,
             @P("Full or partial member name, e.g. Julia Design") String memberName,
@@ -320,7 +320,7 @@ public class TaskPilotAiTools {
         return ahpAssignmentAiTools.assignTaskToMemberByName(taskId, memberName, reason, expectedTaskVersion);
     }
 
-    @Tool("Recommend the top candidate and assign the task to them in a single write operation. Requires confirmation.")
+    @Tool("Assign to the best match or first person in the ranking. Rechecks the task's current ranking. Requires confirmation.")
     public Object recommendAndAssignTask(
             @P("The ID of the task to assign") String taskId,
             @P(value = "Optional project ID. If omitted, it is read from task details", required = false) String projectId,
