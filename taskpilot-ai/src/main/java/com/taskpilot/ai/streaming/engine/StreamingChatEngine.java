@@ -252,6 +252,18 @@ public class StreamingChatEngine {
                 TurnAttemptTracker.CallKind.NORMAL_ROUND);
     }
 
+    // Ambiguity and validation errors also arrive as JSON, but need another tool round.
+    private boolean hasRanking(ToolExecutionResultMessage result) {
+        if (!StreamingToolCoordinator.RECOMMENDATION_TOOLS.contains(result.toolName()) || result.text() == null) {
+            return false;
+        }
+        try {
+            return objectMapper.readTree(result.text()).path("candidates").isArray();
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
+            return false;
+        }
+    }
+
     private void scheduleTurnDeadline(CopilotTurnState turn) {
         long remainingDeadlineMs = Math.max(1L, turn.tracker.remainingMillis());
         ScheduledFuture<?> future = timeoutScheduler.schedule(() -> {
@@ -735,11 +747,7 @@ public class StreamingChatEngine {
                     chatStreamStatusService.updatePhase(sessionId, clientMessageId, Phase.THINKING, modelName, null, null);
                     sseTransport.safeSend(emitter, "phase", Phase.THINKING.name(), null);
 
-                    // A failed call returns a plain message instead of JSON; the model may then correct it.
-                    boolean recommended = toolResults.stream()
-                            .anyMatch(result -> StreamingToolCoordinator.RECOMMENDATION_TOOLS.contains(result.toolName())
-                                    && result.text() != null && result.text().matches("(?s)\\s*[{\\[].*"));
-                    if (requiresAHP && recommended) {
+                    if (requiresAHP && toolResults.stream().anyMatch(StreamingChatEngine.this::hasRanking)) {
                         log.info("[Gatekeeper] requiresAHP=true -> recommendation done, routing to forceTextOnlyResponse");
                         timeoutFallbackHandler.forceTextOnlyResponse(
                                 emitter, emitterCompleted, session, sessionId, userId, userInput,
@@ -747,7 +755,7 @@ public class StreamingChatEngine {
                                 false, clientMessageId, fullResponse,
                                 clientDisconnected, generatingMarked, requiresAHP,
                                 toolCallSummaries, toolNames,
-                                "Based on the tool data already provided in the context above, provide your final strategic recommendation now. Do not call any tools.",
+                                "Report the returned candidate ranking in its original order. Do not rerank candidates or call any tools.",
                                 turn.tracker, candidate, turn.terminated, turn::cancelTurnDeadline);
                     } else {
                         boolean isBenchmarkSession = session != null && session.getTitle() != null && session.getTitle().contains("Benchmark");

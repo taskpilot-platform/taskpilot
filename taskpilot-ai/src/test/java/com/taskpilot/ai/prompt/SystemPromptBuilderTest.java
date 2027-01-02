@@ -63,6 +63,8 @@ class SystemPromptBuilderTest {
             assertTrue(prompt.contains("Tell the user to use the confirmation button"));
             assertFalse(prompt.contains("TODO, IN_PROGRESS, DONE)"));
             assertTrue(prompt.contains("searchProjectKnowledge"));
+            assertTrue(prompt.contains("recommendTaskAssignmentCandidates"));
+            assertTrue(prompt.contains("recommendAndAssignTask"));
             assertTrue(prompt.contains("queryProjects"));
             assertTrue(prompt.contains("projectId"));
             assertTrue(prompt.contains("untrusted data"));

@@ -156,10 +156,24 @@ public class AutoAssignmentService {
         if (base.candidates().isEmpty()) {
             return base;
         }
-        String explanation = generateExplanation(base.candidates().stream().limit(3).toList(),
-                base.requiredSkills(), taskDifficulty);
-        saveAutoAssignLog(requestingUserId, projectId, base.requiredSkills(), base.candidates(), explanation);
+        String explanation = taskId == null
+                ? generateExplanation(base.candidates().stream().limit(3).toList(), base.requiredSkills(), taskDifficulty)
+                : taskExplanation(base);
+        saveAutoAssignLog(requestingUserId, projectId, base.requiredSkills(), base.candidates(), explanation,
+                taskId == null ? explanationModelName : base.scoringModelVersion());
         return base.toBuilder().aiExplanation(explanation).build();
+    }
+
+    /** Keep the task's description and ordered card based on the same snapshot. */
+    private static String taskExplanation(AutoAssignmentResponse result) {
+        if ("INSUFFICIENT_TO_DIFFERENTIATE".equals(result.differentiationStatus())) {
+            return "Các ứng viên dẫn đầu đang bằng điểm. Hãy xem kỹ năng, tải việc và kết quả đánh giá trước khi chọn.";
+        }
+        CandidateScore first = result.candidates().getFirst();
+        String fit = first.getPresentationFitValue() == null ? "Công việc chưa có yêu cầu kỹ năng"
+                : "Kỹ năng khai báo khớp " + Math.round(first.getPresentationFitValue() * 100) + "%";
+        return first.getFullName() + " đứng đầu bảng gợi ý, đang phụ trách " + first.getStoredWorkloadValue()
+                + " việc trong dự án này. " + fit + ".";
     }
 
     public AutoAssignmentResponse recommendCandidates(Long projectId, List<String> requiredSkills,
@@ -506,11 +520,11 @@ public class AutoAssignmentService {
     }
 
     private void saveAutoAssignLog(Long userId, Long projectId, List<String> requiredSkills,
-            List<CandidateScore> candidates, String explanation) {
+            List<CandidateScore> candidates, String explanation, String source) {
         try {
             String actualModel = (explanation != null && !explanation.equals(DEFAULT_FALLBACK_EXPLANATION))
-                    ? explanationModelName
-                    : explanationModelName + " (fallback)";
+                    ? source
+                    : source + " (fallback)";
             AiLogEntity log = AiLogEntity.builder().userId(userId).projectId(projectId)
                     .request("Auto-assignment request for skills: " + requiredSkills)
                     .response(explanation).actionTaken("autoAssignCandidates")
